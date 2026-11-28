@@ -1,0 +1,49 @@
+import os
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+os.environ["LLM_PROVIDER"] = "deterministic_fallback"
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_beowned.db"
+
+from app.main import app  # noqa: E402
+from app.db import init_db, engine  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+async def setup_db():
+    db_path = os.path.abspath("./test_beowned.db")
+    await engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+    await init_db()
+    yield
+    await engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+
+@pytest.mark.asyncio
+async def test_web_chat_creates_draft_and_extracts_slots():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/api/chat", json={"sender_id": "seller1", "channel": "web", "text": "I want to sell my 2BHK Apartment/Flat in Pune Baner ABC Heights 411045 unit A-101 I am owner"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+        draft = data["draft"]
+        assert draft["data"].get("property_type") == "Apartment/Flat"
+        assert draft["data"].get("bhk") == 2
+        assert draft["data"].get("pincode") == "411045"
+
+
+@pytest.mark.asyncio
+async def test_bolna_webhook_ingests_transcript():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/webhooks/bolna", json={"call_id": "call123", "phone_number": "+911234567890", "transcript": "Selling 3BHK flat in Mumbai 400053 owner"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+        assert data["draft"]["channel"] == "bolna"
+        assert data["draft"]["data"].get("bhk") == 3
