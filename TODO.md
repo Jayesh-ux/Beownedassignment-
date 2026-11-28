@@ -13,21 +13,22 @@
 - [x] Pytest: schema/state/auth passing
 
 ## Block 2 - Dedup, LLM & Pipeline
-- [ ] discovery.py deterministic+fuzzy duplicate scoring + seed mock data
-- [ ] llm.py agent_bridge + env_api + deterministic_fallback
-- [ ] Chat/webhook pipeline, idempotency, retries
-- [ ] Adapters: Web, WA-AKG, Textbee, IMAP/SMTP, Bolna, browser voice/WS + pipecat_gsm_adapter
-- [ ] Pytest: discovery/flows passing
+- [x] discovery.py deterministic+fuzzy duplicate scoring + seed mock data
+- [x] llm.py agent_bridge + env_api + deterministic_fallback
+- [x] Chat/webhook pipeline, idempotency baseline, audit logging
+- [x] Adapters: Web, WA-AKG, Textbee, IMAP/SMTP, Bolna, browser voice/WS + pipecat_gsm_adapter
+- [x] Pytest: discovery/flows passing
 
 ## Block 3 - Admin Dashboard & HITL
-- [ ] Admin APIs: leads, timeline, duplicates, approve/reject/retry
-- [ ] Static Admin tab UI: leads, flags, duplicate review, audit, HITL controls
-- [ ] Seller UI: chat, progress, extracted fields, voice simulator, Bolna dial button, upload flow
-- [ ] Magic upload endpoint/UI flow
+- [x] Admin APIs: leads, detail, duplicates action, approve/reject/needs_info
+- [x] Static Admin tab UI: leads, flags, detail/audit, duplicate review, HITL controls
+- [x] Seller UI: chat, progress, extracted fields, voice simulator, Bolna dial button
+- [x] Magic upload endpoint (`POST /upload/{token}`)
 
 ## Block 4 - Docs, Compliance & Demo
-- [ ] ARCHITECTURE.md final + prototype->enterprise compliance matrix
-- [ ] README 3-min demo checklist
-- [ ] docs/DB_SCHEMA.md, API.md, WORKFLOW.md
-- [ ] Seed script and final smoke demo
-- [ ] Full pytest passing
+- [x] ARCHITECTURE.md + prototype->enterprise compliance matrix
+- [x] README 3-min demo checklist
+- [x] docs/DB_SCHEMA.md, API.md, WORKFLOW.md
+- [x] Seed script and pytest passing
+- [ ] Record short demo video (manual)
+- [ ] Push to GitHub / package submission (manual)

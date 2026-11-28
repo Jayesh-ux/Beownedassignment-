@@ -6,11 +6,12 @@
   <title>Beowned Seller Onboarding AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    body { background: #0b1020; color: #e5e7eb; }
+    body { background:#0b1020; color:#e5e7eb; }
     .glass { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); backdrop-filter: blur(8px); }
-    .tab-active { background: #2563eb; color: white; }
-    .muted { color: #94a3b8; }
+    .tab-active { background:#2563eb; color:white; }
+    .muted { color:#94a3b8; }
     pre { white-space: pre-wrap; word-break: break-word; }
+    .btn { padding:.5rem .75rem; border-radius:.5rem; font-size:.875rem; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -19,12 +20,12 @@
       <div>
         <div class="text-xs uppercase tracking-[0.2em] text-blue-300">Beowned Prototype</div>
         <h1 class="text-3xl font-semibold">Seller Onboarding AI</h1>
-        <p class="muted mt-1">FastAPI + SQLite + agent_bridge/deterministic fallback. Prototype demo in Termux/OpenCode.</p>
+        <p class="muted mt-1">FastAPI + SQLite + agent_bridge/deterministic fallback. Zero-cost prototype demo.</p>
       </div>
-      <div class="flex gap-2">
-        <button id="tab-seller" class="px-4 py-2 rounded-lg glass tab-active" onclick="showTab('seller')">Seller Onboarding</button>
-        <button id="tab-voice" class="px-4 py-2 rounded-lg glass" onclick="showTab('voice')">Live Voice / Simulator</button>
-        <button id="tab-admin" class="px-4 py-2 rounded-lg glass" onclick="showTab('admin')">Admin Dashboard</button>
+      <div class="flex gap-2 flex-wrap">
+        <button id="tab-seller" class="btn glass tab-active" onclick="showTab('seller')">Seller Onboarding</button>
+        <button id="tab-voice" class="btn glass" onclick="showTab('voice')">Live Voice / Simulator</button>
+        <button id="tab-admin" class="btn glass" onclick="showTab('admin')">Admin Dashboard</button>
       </div>
     </header>
 
@@ -38,128 +39,99 @@
           <div class="text-sm muted">Welcome to Beowned. Tell me about your property (type, city, locality, society, pincode, unit number, owner status).</div>
         </div>
         <div class="mt-3 flex gap-2">
-          <input id="chat-input" class="flex-1 rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="Type seller message..." />
+          <input id="chat-input" class="flex-1 rounded-lg bg-black/30 border border-white/10 px-3 py-2" placeholder="Type seller message..." onkeydown="if(event.key==='Enter')sendChat()" />
           <button class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500" onclick="sendChat()">Send</button>
         </div>
         <div class="mt-3 flex gap-2 flex-wrap">
-          <button class="px-3 py-2 rounded-lg glass text-sm" onclick="simulateWhatsApp()">Simulate WA-AKG</button>
-          <button class="px-3 py-2 rounded-lg glass text-sm" onclick="simulateSMS()">Simulate Textbee SMS</button>
-          <button class="px-3 py-2 rounded-lg glass text-sm" onclick="simulateEmail()">Simulate Email</button>
-          <button class="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-sm" onclick="dialBolna()">Dial via Bolna</button>
+          <button class="btn glass" onclick="simulateWhatsApp()">Simulate WA-AKG</button>
+          <button class="btn glass" onclick="simulateSMS()">Simulate Textbee SMS</button>
+          <button class="btn glass" onclick="simulateEmail()">Simulate Email</button>
+          <button class="btn bg-emerald-700 hover:bg-emerald-600" onclick="dialBolna()">Dial via Bolna</button>
         </div>
       </div>
       <div class="glass rounded-2xl p-4 space-y-4">
-        <div>
-          <div class="text-sm muted">Lead / PROP ID</div>
-          <div id="prop-id" class="font-mono text-sm">Not minted yet</div>
-        </div>
+        <div><div class="text-sm muted">Lead / PROP ID</div><div id="prop-id" class="font-mono text-sm">Not minted yet</div></div>
         <div>
           <div class="text-sm muted mb-1">Progress</div>
           <div class="w-full bg-white/10 rounded-full h-2"><div id="progress-bar" class="bg-blue-500 h-2 rounded-full" style="width:0%"></div></div>
           <div id="progress-text" class="text-sm mt-1">0%</div>
         </div>
-        <div>
-          <div class="text-sm muted mb-1">Stage / Status</div>
-          <div id="stage-text" class="text-sm">Property Type & Location / collecting_details</div>
-        </div>
-        <div>
-          <div class="text-sm muted mb-1">Extracted Fields</div>
-          <pre id="extracted-fields" class="text-xs bg-black/20 p-2 rounded-lg h-48 overflow-auto">{}</pre>
-        </div>
+        <div><div class="text-sm muted mb-1">Stage / Status</div><div id="stage-text" class="text-sm">Property Type & Location / collecting_details</div></div>
+        <div><div class="text-sm muted mb-1">Flags / Validation</div><div id="flags-text" class="text-xs">-</div></div>
+        <div><div class="text-sm muted mb-1">Extracted Fields</div><pre id="extracted-fields" class="text-xs bg-black/20 p-2 rounded-lg h-48 overflow-auto">{}</pre></div>
       </div>
     </section>
 
     <section id="panel-voice" class="hidden glass rounded-2xl p-4">
       <h2 class="text-lg font-medium mb-2">Live Voice / Voice-Note Simulator</h2>
-      <p class="muted text-sm mb-4">Prototype uses browser WebSocket/WebRTC-compatible flow placeholder + pipecat_gsm_adapter simulator. Android non-rooted VOICE_UPLINK injection limits documented in ARCHITECTURE.md.</p>
+      <p class="muted text-sm mb-4">Prototype uses browser WebSocket/WebRTC placeholder + <code>pipecat_gsm_adapter.py</code> simulator. Android non-rooted cellular VOICE_UPLINK injection is limited; production maps to Exotel/Twilio/CPaaS.</p>
       <div class="flex gap-2 mb-3">
-        <button class="px-4 py-2 rounded-lg bg-blue-600" onclick="startVoiceSim()">Start Voice Sim</button>
-        <button class="px-4 py-2 rounded-lg glass" onclick="stopVoiceSim()">Stop</button>
+        <button class="btn bg-blue-600" onclick="startVoiceSim()">Start Voice Sim</button>
+        <button class="btn glass" onclick="stopVoiceSim()">Stop</button>
       </div>
       <textarea id="voice-transcript" class="w-full h-40 rounded-lg bg-black/30 border border-white/10 p-3" placeholder="Voice transcript / voice-note text simulation..."></textarea>
-      <div class="mt-2"><button class="px-4 py-2 rounded-lg bg-emerald-700" onclick="sendVoiceTranscript()">Send Transcript to Pipeline</button></div>
+      <div class="mt-2 flex gap-2"><button class="btn bg-emerald-700" onclick="sendVoiceTranscript()">Send Transcript to Pipeline</button><button class="btn glass" onclick="fillBolnaSample()">Fill Bolna Sample</button></div>
       <pre id="voice-log" class="mt-3 text-xs bg-black/20 p-2 rounded-lg h-40 overflow-auto">Voice simulator ready.</pre>
     </section>
 
-    <section id="panel-admin" class="hidden glass rounded-2xl p-4">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="text-lg font-medium">Admin Dashboard</h2>
-        <button class="px-3 py-2 rounded-lg glass text-sm" onclick="loadLeads()">Refresh</button>
+    <section id="panel-admin" class="hidden space-y-4">
+      <div class="glass rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-medium">Admin Dashboard</h2>
+          <div class="flex gap-2"><button class="btn glass" onclick="loadLeads()">Refresh</button><button class="btn glass" onclick="seedDemo()">Seed Info</button></div>
+        </div>
+        <div class="overflow-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left muted border-b border-white/10"><tr><th class="p-2">PROP</th><th class="p-2">Seller</th><th class="p-2">Channel</th><th class="p-2">Stage</th><th class="p-2">Status</th><th class="p-2">%</th><th class="p-2">Flags</th><th class="p-2">Dup</th><th class="p-2">HITL</th><th class="p-2">Action</th></tr></thead>
+            <tbody id="leads-body"><tr><td class="p-2 muted" colspan="10">No leads loaded.</td></tr></tbody>
+          </table>
+        </div>
       </div>
-      <div class="overflow-auto">
-        <table class="w-full text-sm">
-          <thead class="text-left muted border-b border-white/10">
-            <tr><th class="p-2">PROP</th><th class="p-2">Seller</th><th class="p-2">Channel</th><th class="p-2">Stage</th><th class="p-2">Status</th><th class="p-2">%</th><th class="p-2">Flags</th><th class="p-2">Duplicate</th><th class="p-2">HITL</th></tr>
-          </thead>
-          <tbody id="leads-body"><tr><td class="p-2 muted" colspan="9">No leads loaded.</td></tr></tbody>
-        </table>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="glass rounded-2xl p-4">
+          <h3 class="font-medium mb-2">Lead Detail / Audit</h3>
+          <pre id="lead-detail" class="text-xs bg-black/20 p-2 rounded-lg h-96 overflow-auto">Select a lead.</pre>
+        </div>
+        <div class="glass rounded-2xl p-4 space-y-3">
+          <h3 class="font-medium">HITL / Duplicate Actions</h3>
+          <div class="text-sm muted">Selected draft: <span id="selected-draft" class="font-mono">none</span></div>
+          <div class="flex gap-2 flex-wrap">
+            <button class="btn bg-green-700" onclick="hitl('approve')">Approve</button>
+            <button class="btn bg-red-700" onclick="hitl('reject')">Reject</button>
+            <button class="btn bg-yellow-700" onclick="hitl('needs_info')">Needs Info</button>
+          </div>
+          <div class="text-sm muted">Duplicate match ID</div>
+          <input id="match-id" class="w-full rounded-lg bg-black/30 border border-white/10 px-3 py-2 text-sm" placeholder="dup_..." />
+          <div class="flex gap-2 flex-wrap">
+            <button class="btn glass" onclick="dupAction('confirm')">Confirm Duplicate</button>
+            <button class="btn glass" onclick="dupAction('merge')">Merge</button>
+            <button class="btn glass" onclick="dupAction('ignore')">Ignore</button>
+          </div>
+          <div class="text-xs muted">Use detail panel to copy match IDs. Approve/reject requires draft selection.</div>
+        </div>
       </div>
     </section>
   </div>
 
 <script>
-let activeDraftId = null;
-let activePropId = null;
-function showTab(name) {
-  for (const t of ['seller','voice','admin']) {
-    document.getElementById('panel-'+t).classList.toggle('hidden', t !== name);
-    document.getElementById('tab-'+t).classList.toggle('tab-active', t === name);
-  }
-  if (name === 'admin') loadLeads();
-}
-function appendChat(role, text) {
-  const log = document.getElementById('chat-log');
-  const div = document.createElement('div');
-  div.className = 'p-3 rounded-lg ' + (role === 'user' ? 'bg-blue-900/30 ml-8' : 'bg-white/5 mr-8');
-  div.innerHTML = `<div class="text-xs muted mb-1">${role}</div><div class="text-sm whitespace-pre-wrap"></div>`;
-  div.querySelector('.whitespace-pre-wrap').textContent = text;
-  log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
-}
-async function sendChat(textOverride=null, channel='web') {
-  const input = document.getElementById('chat-input');
-  const text = (textOverride ?? input.value).trim();
-  if (!text) return;
-  appendChat('user', text);
-  input.value = '';
-  try {
-    const res = await fetch('/api/chat', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({sender_id:'web-demo-seller', channel, text, draft_id: activeDraftId, prop_id: activePropId})});
-    const data = await res.json();
-    if (data.reply) appendChat('assistant', data.reply);
-    if (data.draft) updateDraftUI(data.draft);
-    if (data.error) appendChat('system', 'Error: ' + data.error);
-  } catch (e) { appendChat('system', 'Request failed: ' + e); }
-}
-function updateDraftUI(draft) {
-  activeDraftId = draft.id; activePropId = draft.prop_id;
-  document.getElementById('prop-id').textContent = draft.prop_id || 'Not minted yet';
-  document.getElementById('progress-bar').style.width = (draft.completion_pct||0) + '%';
-  document.getElementById('progress-text').textContent = (draft.completion_pct||0) + '%';
-  document.getElementById('stage-text').textContent = `${draft.stage} / ${draft.status}${draft.sub_state ? ' ('+draft.sub_state+')' : ''}`;
-  document.getElementById('extracted-fields').textContent = JSON.stringify(draft.data || {}, null, 2);
-}
-async function loadLeads() {
-  const res = await fetch('/api/admin/leads');
-  const data = await res.json();
-  const body = document.getElementById('leads-body');
-  const rows = (data.leads||[]);
-  if (!rows.length) { body.innerHTML = '<tr><td class="p-2 muted" colspan="9">No leads yet.</td></tr>'; return; }
-  body.innerHTML = rows.map(l => `<tr class="border-b border-white/5"><td class="p-2 font-mono text-xs">${l.prop_id||'-'}</td><td class="p-2">${l.seller_id}</td><td class="p-2">${l.channel}</td><td class="p-2">${l.stage}</td><td class="p-2">${l.status}</td><td class="p-2">${l.completion_pct}%</td><td class="p-2">${(l.admin_flags||[]).join(', ')||'-'}</td><td class="p-2">${l.duplicate_status}</td><td class="p-2">${l.human_review_status}</td></tr>`).join('');
-}
-function simulateWhatsApp(){ sendChat('Simulated WA-AKG message: I want to sell my 2BHK in Pune.', 'whatsapp'); }
-function simulateSMS(){ sendChat('Simulated SMS: 2BHK flat 1100 carpet 1200 builtup 5/12 floor', 'sms'); }
-function simulateEmail(){ sendChat('Simulated Email: Selling Apartment/Flat in Mumbai, Andheri West, pincode 400053', 'email'); }
-async function dialBolna(){
-  appendChat('system', 'Dial via Bolna requested (prototype). Configure BOLNA_API_KEY + BOLNA_AGENT_ID in .env.');
-  try {
-    const res = await fetch('/api/bolna/dial', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({to: '+911234567890', draft_id: activeDraftId})});
-    const data = await res.json();
-    appendChat('system', 'Bolna dial response: ' + JSON.stringify(data));
-  } catch(e){ appendChat('system', 'Bolna dial failed: '+e); }
-}
+let activeDraftId = null; let activePropId = null; let selectedDraftId = null;
+function showTab(name){ for(const t of ['seller','voice','admin']){ document.getElementById('panel-'+t).classList.toggle('hidden', t!==name); document.getElementById('tab-'+t).classList.toggle('tab-active', t===name);} if(name==='admin') loadLeads(); }
+function appendChat(role, text){ const log=document.getElementById('chat-log'); const div=document.createElement('div'); div.className='p-3 rounded-lg '+(role==='user'?'bg-blue-900/30 ml-8':'bg-white/5 mr-8'); div.innerHTML=`<div class="text-xs muted mb-1">${role}</div><div class="text-sm whitespace-pre-wrap"></div>`; div.querySelector('.whitespace-pre-wrap').textContent=text; log.appendChild(div); log.scrollTop=log.scrollHeight; }
+function updateDraftUI(d){ activeDraftId=d.id; activePropId=d.prop_id; document.getElementById('prop-id').textContent=d.prop_id||'Not minted yet'; document.getElementById('progress-bar').style.width=(d.completion_pct||0)+'%'; document.getElementById('progress-text').textContent=(d.completion_pct||0)+'%'; document.getElementById('stage-text').textContent=`${d.stage} / ${d.status}${d.sub_state ? ' ('+d.sub_state+')' : ''}`; document.getElementById('flags-text').textContent=[...(d.admin_flags||[]), ...(d.validation_errors||[])].join(' | ')||'-'; document.getElementById('extracted-fields').textContent=JSON.stringify(d.data||{}, null, 2); }
+async function sendChat(textOverride=null, channel='web'){ const input=document.getElementById('chat-input'); const text=(textOverride ?? input.value).trim(); if(!text) return; appendChat('user', `[${channel}] ${text}`); input.value=''; try{ const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller', channel, text, draft_id:activeDraftId, prop_id:activePropId})}); const data=await res.json(); if(data.reply) appendChat('assistant', data.reply); if(data.draft) updateDraftUI(data.draft); if(data.error) appendChat('system','Error: '+data.error); }catch(e){ appendChat('system','Request failed: '+e); } }
+async function loadLeads(){ const res=await fetch('/api/admin/leads'); const data=await res.json(); const body=document.getElementById('leads-body'); const rows=(data.leads||[]); if(!rows.length){ body.innerHTML='<tr><td class="p-2 muted" colspan="10">No leads yet.</td></tr>'; return; } body.innerHTML=rows.map(l=>`<tr class="border-b border-white/5"><td class="p-2 font-mono text-xs">${l.prop_id||'-'}</td><td class="p-2">${l.seller_id}</td><td class="p-2">${l.channel}</td><td class="p-2">${l.stage}</td><td class="p-2">${l.status}</td><td class="p-2">${l.completion_pct}%</td><td class="p-2 text-xs">${(l.admin_flags||[]).join(', ')||'-'}</td><td class="p-2">${l.duplicate_status}</td><td class="p-2">${l.human_review_status}</td><td class="p-2"><button class="text-blue-300 underline" onclick="selectDraft('${l.id}')">View</button></td></tr>`).join(''); }
+async function selectDraft(id){ selectedDraftId=id; document.getElementById('selected-draft').textContent=id; const res=await fetch('/api/admin/leads/'+id); const data=await res.json(); document.getElementById('lead-detail').textContent=JSON.stringify(data, null, 2); if(data.draft) updateDraftUI(data.draft); }
+async function hitl(decision){ if(!selectedDraftId) return alert('Select a draft first'); const res=await fetch(`/api/admin/leads/${selectedDraftId}/decision`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note:'admin dashboard action'})}); const data=await res.json(); await selectDraft(selectedDraftId); await loadLeads(); alert('HITL: '+JSON.stringify(data.draft?.human_review_status||data)); }
+async function dupAction(action){ const matchId=document.getElementById('match-id').value.trim(); if(!matchId) return alert('Enter match ID from detail panel'); const res=await fetch(`/api/admin/duplicates/${matchId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}); const data=await res.json(); if(selectedDraftId) await selectDraft(selectedDraftId); await loadLeads(); alert('Duplicate action: '+JSON.stringify(data)); }
+function simulateWhatsApp(){ sendChat('Simulated WA-AKG: I want to sell my 2BHK Apartment/Flat in Pune Baner ABC Heights 411045 unit A-101, I am owner', 'whatsapp'); }
+function simulateSMS(){ sendChat('Simulated SMS: carpet 1000 builtup 1100 floor 3/10 furnished 75 lakh including taxes', 'sms'); }
+function simulateEmail(){ sendChat('Simulated Email: availability next month, facing East, parking 1, power backup Partial, water Municipal, gas pipeline yes', 'email'); }
+async function dialBolna(){ appendChat('system','Dial via Bolna requested (prototype). Configure BOLNA_API_KEY + BOLNA_AGENT_ID in .env.'); try{ const res=await fetch('/api/bolna/dial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:'+911234567890',draft_id:activeDraftId})}); const data=await res.json(); appendChat('system','Bolna dial response: '+JSON.stringify(data)); }catch(e){ appendChat('system','Bolna dial failed: '+e); } }
 function startVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim started (browser WS/WebRTC placeholder).'; }
 function stopVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim stopped.'; }
-async function sendVoiceTranscript(){ const t = document.getElementById('voice-transcript').value.trim(); if(!t) return; await sendChat(t, 'voice'); document.getElementById('voice-log').textContent += '\nTranscript sent to pipeline.'; }
+function fillBolnaSample(){ document.getElementById('voice-transcript').value='Bolna transcript: I want to sell my 2BHK in Pune, ABC Heights, A-101, 411045. I am the owner. Carpet 980, built up 1100, floor 3 of 10, furnished, price 1.02 Cr including taxes.'; }
+async function sendVoiceTranscript(){ const t=document.getElementById('voice-transcript').value.trim(); if(!t) return; await sendChat(t,'voice'); document.getElementById('voice-log').textContent += '\nTranscript sent to pipeline.'; }
+function seedDemo(){ alert('Run: .venv/bin/python scripts/seed_mock_data.py (or python scripts/seed_mock_data.py). Seed creates PROP-000001/2/3 for duplicate detection demo.'); }
 </script>
 </body>
 </html>
