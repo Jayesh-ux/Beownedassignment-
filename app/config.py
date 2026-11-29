@@ -75,8 +75,15 @@ class Settings(BaseSettings):
         allowed = self.allowed_test_numbers_list
         if not allowed:
             return False
-        norm = "".join(ch for ch in number if ch.isdigit() or ch == "+")
-        return norm in allowed
+        raw = str(number).strip()
+        # handle WA JIDs like 917821816193@s.whatsapp.net
+        if "@" in raw:
+            raw = raw.split("@", 1)[0]
+        norm = "".join(ch for ch in raw if ch.isdigit() or ch == "+")
+        norm_digits = "".join(ch for ch in norm if ch.isdigit())
+        allowed_norms = {"".join(ch for ch in n if ch.isdigit() or ch == "+") for n in allowed}
+        allowed_digits = {"".join(ch for ch in n if ch.isdigit()) for n in allowed}
+        return norm in allowed_norms or (norm_digits and norm_digits in allowed_digits)
 
 
 @lru_cache(maxsize=1)

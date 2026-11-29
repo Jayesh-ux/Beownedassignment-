@@ -426,7 +426,7 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
     # Channel follow-ups: WhatsApp/SMS get summary + score + resume/upload link
     followups = {}
     try:
-        if event.channel in {"whatsapp", "sms"} and draft.prop_id:
+        if event.channel in {"whatsapp", "sms"} and draft.prop_id and not (event.metadata or {}).get("skip_auto_followup"):
             text = _draft_summary_text(draft_dict_out, channel=event.channel)
             adapter = WhatsAppAdapter() if event.channel == "whatsapp" else SMSAdapter()
             followups[event.channel] = await adapter.send(OutgoingResponse(text=text, channel=event.channel, to=event.sender_id))
@@ -505,8 +505,48 @@ async def chat(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str
 @app.post("/webhooks/waakg")
 async def webhook_waakg(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     payload = await request.json()
-    event = await WhatsAppAdapter().receive(payload)
-    return await process_event(db, event)
+    wa = WhatsAppAdapter()
+    event = await wa.receive(payload)
+
+    meta = (event.metadata or {}).get("_waakg", {})
+    from_me = bool(meta.get("fromMe"))
+    is_group = bool(meta.get("isGroup")) or str(event.sender_id).endswith("@g.us")
+    event_type = str(meta.get("event") or payload.get("event") or "")
+
+    # Ignore self messages, groups, and non-incoming message events
+    if from_me or is_group:
+        return {"ok": True, "ignored": True, "reason": "from_me_or_group"}
+    if event_type and event_type != "message.received":
+        return {"ok": True, "ignored": True, "reason": f"event_{event_type}"}
+    if not (event.text or "").strip():
+        return {"ok": True, "ignored": True, "reason": "empty_text"}
+
+    settings = get_settings()
+    sender = event.sender_id
+    if not settings.is_test_number_allowed(sender):
+        return {"ok": True, "ignored": True, "reason": "test_number_not_allowed", "sender": sender}
+
+    # Prevent auto summary follow-up; we send conversational reply below.
+    event.metadata = {**(event.metadata or {}), "skip_auto_followup": True}
+    result = await process_event(db, event)
+
+    reply = str(result.get("reply") or "").strip() or "Thanks! Please share your property details to continue."
+    draft = result.get("draft") or {}
+    links = result.get("resume_links") or {}
+    summary = result.get("draft_summary") or {}
+    prop_id = draft.get("prop_id")
+    draft_url = links.get("draft_url")
+    completion = summary.get("completion_pct")
+    if prop_id and draft_url:
+        reply = (
+            f"{reply}\n\n"
+            f"Draft: {prop_id} | Completion: {completion}%\n"
+            f"Continue here: {draft_url}"
+        )
+
+    send_result = await wa.send(OutgoingResponse(text=reply, channel="whatsapp", to=sender, metadata={"draft_id": draft.get("id"), "prop_id": prop_id}))
+    result["whatsapp_reply"] = send_result
+    return result
 
 
 @app.post("/webhooks/textbee")
@@ -538,6 +578,23 @@ async def bolna_dial(request: Request) -> dict[str, Any]:
     resp = OutgoingResponse(text="Dial request", channel="bolna", to=to, metadata={"draft_id": payload.get("draft_id")})
     result = await adapter.send(resp)
     return {"ok": True, "result": result}
+
+
+@app.post("/api/whatsapp/start")
+async def whatsapp_start(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    settings = get_settings()
+    to = str(payload.get("to") or settings.allowed_test_numbers_list[0] if settings.allowed_test_numbers_list else "").strip()
+    if not to:
+        return {"ok": False, "error": "missing_to"}
+    greeting = (
+        "Hi! I'm Beowned's WhatsApp onboarding assistant. "
+        "I can help you list your property in minutes. "
+        "Please share your property type, city, locality, society/project, pincode, unit number, and whether you are the owner."
+    )
+    wa = WhatsAppAdapter()
+    result = await wa.send(OutgoingResponse(text=greeting, channel="whatsapp", to=to, metadata={"source": "web_tile"}))
+    return {"ok": bool(result.get("ok")), "to": to, "result": result}
 
 
 # --- LLM bridge ---

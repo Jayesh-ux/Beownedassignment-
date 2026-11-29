@@ -75,7 +75,52 @@ class WhatsAppAdapter(ChannelAdapter):
             r2 = await client.post(f"{base}/send-message", json={"to": response.to, "message": response.text}, headers=headers)
             return {"ok": r2.is_success, "status_code": r2.status_code, "body": r2.text[:500], "session_id": session_id, "fallback": True, "primary_status": r.status_code, "primary_body": body}
 
+    @staticmethod
+    def _extract_text(data: dict[str, Any]) -> str:
+        # WA-AKG v1.7.x normalized payload
+        for key in ("content", "text", "body", "caption"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+        msg = data.get("message")
+        if isinstance(msg, str) and msg.strip():
+            return msg
+        if isinstance(msg, dict):
+            conv = msg.get("conversation")
+            if isinstance(conv, str) and conv.strip():
+                return conv
+            ext = msg.get("extendedTextMessage")
+            if isinstance(ext, dict):
+                t = ext.get("text")
+                if isinstance(t, str) and t.strip():
+                    return t
+            img = msg.get("imageMessage")
+            if isinstance(img, dict):
+                cap = img.get("caption")
+                if isinstance(cap, str) and cap.strip():
+                    return cap
+        return ""
+
     async def receive(self, payload: dict[str, Any]) -> IncomingEvent:
-        sender = str(payload.get("from") or payload.get("sender") or payload.get("wa_id") or payload.get("jid") or "unknown")
-        text = str(payload.get("text") or payload.get("message") or payload.get("body") or payload.get("content") or "")
-        return IncomingEvent(sender_id=sender, channel="whatsapp", text=text, metadata=payload, event_id=str(payload.get("id") or payload.get("message_id") or ""))
+        # WA-AKG webhook envelope: {event, sessionId, timestamp, data}
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        key = data.get("key") if isinstance(data.get("key"), dict) else {}
+        remote_jid = str(data.get("from") or key.get("remoteJid") or data.get("jid") or data.get("sender") or payload.get("from") or "unknown")
+        sender_jid = str(data.get("sender") if isinstance(data.get("sender"), str) else remote_jid)
+        text = self._extract_text(data)
+        from_me = bool(key.get("fromMe") if "fromMe" in key else data.get("fromMe", False))
+        is_group = bool(data.get("isGroup")) or remote_jid.endswith("@g.us")
+        event_type = str(payload.get("event") or data.get("event") or "")
+        event_id = str(key.get("id") or payload.get("id") or data.get("id") or "")
+        metadata = {
+            **payload,
+            "_waakg": {
+                "event": event_type,
+                "fromMe": from_me,
+                "isGroup": is_group,
+                "remoteJid": remote_jid,
+                "sender": sender_jid,
+                "sessionId": payload.get("sessionId"),
+            },
+        }
+        return IncomingEvent(sender_id=remote_jid, channel="whatsapp", text=text, metadata=metadata, event_id=event_id)

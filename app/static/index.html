@@ -293,7 +293,17 @@ function seedDemo(){ alert('Run: .venv/bin/python scripts/seed_mock_data.py (or 
 function toggleChatDrawer(){ const d=document.getElementById('chat-drawer'); if(!d) return; d.classList.toggle('hidden'); }
 function openChatDrawer(){ const d=document.getElementById('chat-drawer'); if(d) d.classList.remove('hidden'); }
 function closeChatDrawer(){ const d=document.getElementById('chat-drawer'); if(d) d.classList.add('hidden'); }
-function openWhatsAppFlow(){ openChatDrawer(); simulateWhatsApp(); }
+async function openWhatsAppFlow(){
+  openChatDrawer();
+  const to = (document.getElementById('dial-number')?.value || '').trim() || '+917821816193';
+  appendChat('system', `Sending Beowned greeting to ${to} on WhatsApp...`);
+  try{
+    const r = await fetch('/api/whatsapp/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({to})});
+    const d = await r.json();
+    if(d.ok) appendChat('system', `WhatsApp greeting sent to ${to}. Continue the onboarding conversation inside WhatsApp.`);
+    else appendChat('system', `Could not send WhatsApp greeting to ${to}. Check WA-AKG connection and allowed number.`);
+  }catch(e){ appendChat('system', `WhatsApp start failed for ${to}. Please try again.`); }
+}
 function openSMSFlow(){ openChatDrawer(); simulateSMS(); }
 function openManualDraft(){ if(!activePropId){ alert('Draft not minted yet. Start by chatting or sharing property details first.'); return; } const a=document.getElementById('summary-upload'); if(a && a.href && a.href !== '#' && !a.href.endsWith('#')) { window.open(a.href, '_blank'); } else { openChatDrawer(); appendChat('system','Draft link is being prepared. Please continue in chat.'); } }
 async function loadChannelStatus(){
