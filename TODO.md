@@ -1,34 +1,13 @@
-# beowned Seller Onboarding AI - TODO
-
-## Block 1 - Scaffold & Core Engine
-- [x] Repo scaffold, venv, deps, .env.example, pytest config
-- [x] Config/settings module
-- [x] DB models + SQLite init (drafts, messages, audit, duplicates, docs, llm jobs)
-- [x] 9-stage schema (fields, enums, normalizers, llm_writable, branching)
-- [x] State machine (validators, PROP-ID, Stage 8 skip, consent lock, 80/20 progress, owner flag)
-- [x] Auth (signed expiring prop_id-scoped magic upload tokens)
-- [x] Workflow/audit/retry primitives
-- [x] ChannelAdapter base + adapter stubs
-- [x] FastAPI skeleton + static index.html scaffold
-- [x] Pytest: schema/state/auth passing
-
-## Block 2 - Dedup, LLM & Pipeline
-- [x] discovery.py deterministic+fuzzy duplicate scoring + seed mock data
-- [x] llm.py agent_bridge + env_api + deterministic_fallback
-- [x] Chat/webhook pipeline, idempotency baseline, audit logging
-- [x] Adapters: Web, WA-AKG, Textbee, IMAP/SMTP, Bolna, browser voice/WS + pipecat_gsm_adapter
-- [x] Pytest: discovery/flows passing
-
-## Block 3 - Admin Dashboard & HITL
-- [x] Admin APIs: leads, detail, duplicates action, approve/reject/needs_info
-- [x] Static Admin tab UI: leads, flags, detail/audit, duplicate review, HITL controls
-- [x] Seller UI: chat, progress, extracted fields, voice simulator, Bolna dial button
-- [x] Magic upload endpoint (`POST /upload/{token}`)
-
-## Block 4 - Docs, Compliance & Demo
-- [x] ARCHITECTURE.md + prototype->enterprise compliance matrix
-- [x] README 3-min demo checklist
-- [x] docs/DB_SCHEMA.md, API.md, WORKFLOW.md
-- [x] Seed script and pytest passing
-- [ ] Record short demo video (manual)
-- [ ] Push to GitHub / package submission (manual)
+# Upgrade TODO
+- [ ] Config/defaults: UPLOAD_TOKEN_TTL_MINUTES=5, KB paths
+- [ ] State: AWAITING_INTEREST gate, declined status, interest flow
+- [ ] RAG: app/rag.py + docs/beowned_kb.json, TF-IDF/BM25 lightweight, prompt injection
+- [ ] Multilingual: detect/reply in seller language, store canonical normalized values
+- [ ] Upload: 5-min token default, upload page with 5:00 countdown, reject expired, persist previews/metadata
+- [ ] Draft view: /draft/{prop_id}?token=... shows gathered fields, images, legal docs
+- [ ] Draft summary/score: compute 0-100 (80/20), missing items, resume/upload links
+- [ ] Channel follow-ups: WhatsApp/SMS draft summary+score+5-min link; Bolna post-call triggers WA/SMS follow-up (ALLOWLIST)
+- [ ] Web chat: render draft summary card, score bar, missing nudge, 1-click upload link
+- [ ] Tests: interest gate, RAG anti-hallucination, 5-min upload expiry+draft preview, multilingual canonical extraction, SMS/WA/Bolna post-call summary
+- [ ] Run pytest + e2e smoke test
+- [ ] Ask user for live .env credentials after tests pass

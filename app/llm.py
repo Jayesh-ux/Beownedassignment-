@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import LLMJob, utcnow
+from app.rag import build_grounding_context
 from app.schema import get_field_specs
 
 
@@ -38,6 +39,11 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
     if m:
         out["pincode"] = m.group(1)
 
+    # unit / flat / office number
+    m = re.search(r"\b(?:unit|flat|office|apt|apartment)\s*(?:no\.?|number|#|:-)?\s*([A-Za-z0-9][A-Za-z0-9\-\/]*)", t, re.I)
+    if m:
+        out["unit_number"] = m.group(1).strip()
+
     # areas
     m = re.search(r"carpet\s*(?:area)?\s*[:=-]?\s*(\d+(?:\.\d+)?)", low)
     if m:
@@ -58,6 +64,8 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
 
     # price
     m = re.search(r"(?:price|rs|₹|inr)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs|k)?", low)
+    if not m:
+        m = re.search(r"\b(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs)\b", low)
     if m:
         out["expected_price"] = f"{m.group(1)} {m.group(2) or ''}".strip()
 
@@ -76,11 +84,22 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
         out["furnishing"] = "Furnished"
 
     # city/locality/society heuristic
-    m = re.search(r"\bin\s+([a-zA-Z ]{2,30})\b", t)
-    if m and "city" not in out:
-        candidate = m.group(1).strip()
-        if len(candidate.split()) <= 3:
-            out["city"] = candidate.title()
+    m = re.search(r"\bin\s+([A-Za-z][A-Za-z ]{2,60}?)\s+\b(\d{6})\b", t)
+    if m:
+        place = m.group(1).strip()
+        parts = [p for p in place.split() if p.lower() not in {"my", "a", "an", "the"}]
+        if parts:
+            out.setdefault("city", parts[0].title())
+        if len(parts) >= 2:
+            out.setdefault("locality", parts[1].title())
+        if len(parts) >= 3:
+            out.setdefault("society", " ".join(parts[2:]).title())
+    else:
+        m2 = re.search(r"\bin\s+([a-zA-Z ]{2,30})\b", t)
+        if m2 and "city" not in out:
+            candidate = m2.group(1).strip()
+            if len(candidate.split()) <= 3:
+                out["city"] = candidate.title()
 
     # tax inclusion
     if "including tax" in low or "tax included" in low:
@@ -136,8 +155,11 @@ async def call_env_llm(request: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("env_llm_not_configured")
     prompt = (
         "Extract property onboarding slots from the user message. "
-        "Return ONLY JSON with keys: extracted_slots (object), assistant_reply (string). "
-        "Only include fields present in schema.\n\n"
+        "Return ONLY JSON with keys: extracted_slots (object), assistant_reply (string), detected_language (string). "
+        "Only include fields present in schema. "
+        "Detect seller language and reply in that language, but keep extracted_slots values canonical/normalized (English enums/numbers/dates). "
+        "Never hallucinate fees, policies, or property attributes. If unknown, ask seller or mark unverified.\n\n"
+        f"{request.get('rag_context','')}\n\n"
         f"SCHEMA:\n{json.dumps(request.get('schema', {}), ensure_ascii=False)}\n\n"
         f"DRAFT_DATA:\n{json.dumps(request.get('draft_data', {}), ensure_ascii=False)}\n\n"
         f"USER_MESSAGE:\n{request.get('text','')}"
@@ -172,11 +194,14 @@ async def extract_slots(
     db_session_factory=None,
 ) -> dict[str, Any]:
     settings = get_settings()
+    rag_context = build_grounding_context(text, top_k=3)
     request = {
         "text": text,
         "draft_data": draft_data,
         "property_type": property_type,
         "schema": build_llm_schema(property_type),
+        "rag_context": rag_context,
+        "language_instruction": "Detect seller language (English/Hindi/Hinglish/Marathi/Tamil/Telugu/etc.) and reply in same language. Always store canonical English/numeric values in extracted_slots. Never hallucinate fees, policies, or property attributes; use rag_context only.",
         "created_at": utcnow().isoformat(),
     }
 

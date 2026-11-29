@@ -33,8 +33,8 @@ class ListingDraft(Base):
     property_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
     stage: Mapped[str] = mapped_column(String(64), default="Property Type & Location")
-    sub_state: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    status: Mapped[str] = mapped_column(String(64), default="collecting_details")
+    sub_state: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, default="AWAITING_INTEREST")
+    status: Mapped[str] = mapped_column(String(64), default="awaiting_interest")
 
     completion_pct: Mapped[float] = mapped_column(Float, default=0.0)
     data: Mapped[dict] = mapped_column(JSON, default=dict)

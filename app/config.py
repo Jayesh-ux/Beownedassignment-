@@ -49,7 +49,9 @@ class Settings(BaseSettings):
 
     enable_termux_dial_hook: bool = False
     termux_dial_command: str = "termux-telephony-call"
-    upload_token_ttl_minutes: int = 30
+    upload_token_ttl_minutes: int = 5
+
+    kb_path: str = "docs/beowned_kb.json"
 
     @field_validator("llm_provider")
     @classmethod

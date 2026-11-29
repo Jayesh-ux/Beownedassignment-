@@ -1,0 +1,32 @@
+[
+  {
+    "id": "fees",
+    "title": "Beowned Fees",
+    "content": "Beowned service fees for seller onboarding/listing: Platform Fee is ₹17,900. Legal & Documentation Fee is ₹27,900. Total service fees are ₹45,800. Fees and Terms & Conditions require explicit seller consent (YES) before proceeding."
+  },
+  {
+    "id": "legal_docs",
+    "title": "Required Legal Documents",
+    "content": "Required legal documents for Beowned listing completion (5 docs, 20% of completion score): Index-2, Agreement For Sale, Possession Letter, Share Certificate, Society NOC. All 5 legal documents must be uploaded before the listing can move to pending human review."
+  },
+  {
+    "id": "onboarding_steps",
+    "title": "Onboarding Steps",
+    "content": "Beowned seller onboarding 9 stages: 1) Property Type & Location (property type, city, locality, society, pincode, unit, owner status; PROP-ID minted after completion). 2) Core Specs (Batch A). 3) Core Specs (Batch B). 4) Utilities, Parking & Description. 5) Amenities. 6) Seller Intent. 7) Pricing & Fee Consent (explicit YES required for fees and T&C). 8) Included Furnishings (auto-skipped if Unfurnished). 9) Media & Legal Docs (photos/videos + 5 legal docs)."
+  },
+  {
+    "id": "completion_score",
+    "title": "Listing Completion Score",
+    "content": "Listing Completion Score is 0-100%. 80% comes from required active core fields. 20% comes from 5 required legal documents. At 100%, listing moves to pending human review. Admin approval is required before publishing; no auto-publish."
+  },
+  {
+    "id": "uploads",
+    "title": "Uploads and Secure Links",
+    "content": "Property pictures include Hero, Living Room, Bedroom, Kitchen, Bathroom, Floor Plans. Legal docs and photos can be uploaded via a secure signed upload link scoped to the property. Upload links expire in 5 minutes for security. Sellers can request a new resume/upload link if expired."
+  },
+  {
+    "id": "privacy",
+    "title": "Consent and Verification",
+    "content": "Beowned never hallucinates fees, policies, or property attributes. Unknown information must be asked to the seller or marked unverified. If seller is not the owner (broker/POA), listing is flagged for NON_OWNER_POA_VERIFICATION. Duplicate properties are flagged for admin review; no silent auto-merge."
+  }
+]

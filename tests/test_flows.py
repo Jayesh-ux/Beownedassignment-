@@ -2,23 +2,27 @@ import os
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine, AsyncSession
 
 os.environ["LLM_PROVIDER"] = "deterministic_fallback"
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_beowned.db"
 
+import app.db as dbmod  # noqa: E402
 from app.main import app  # noqa: E402
-from app.db import init_db, engine  # noqa: E402
+from app.db import init_db  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 async def setup_db():
     db_path = os.path.abspath("./test_beowned.db")
-    await engine.dispose()
+    await dbmod.engine.dispose()
+    dbmod.engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", echo=False, future=True)
+    dbmod.SessionLocal = async_sessionmaker(dbmod.engine, expire_on_commit=False, class_=AsyncSession)
     if os.path.exists(db_path):
         os.remove(db_path)
     await init_db()
     yield
-    await engine.dispose()
+    await dbmod.engine.dispose()
     if os.path.exists(db_path):
         os.remove(db_path)
 

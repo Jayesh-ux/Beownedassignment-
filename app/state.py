@@ -19,6 +19,12 @@ from app.schema import (
 FEE_PLATFORM = 17900
 FEE_LEGAL = 27900
 
+INTEREST_PROMPT = (
+    "Welcome to Beowned! Are you interested in selling/listing your property on beowned.com? "
+    "Please reply YES to continue, or NO if you're not interested."
+)
+INTEREST_DECLINE_REPLY = "Thank you for your time. If you ever want to list your property on beowned.com, I'm here to help. Have a great day!"
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -239,6 +245,33 @@ def can_enter_fee_consent(draft: dict) -> bool:
     return True
 
 
+def handle_interest_message(draft: dict, text: str, channel: str) -> dict:
+    """Handle AWAITING_INTEREST sub-state. Only explicit YES proceeds; NO declines politely."""
+    normalized = (text or "").strip().lower()
+    explicit_yes = normalized in {"yes", "y", "yeah", "yep", "sure", "interested", "i am interested", "yes interested", "haan", "ha", "ji", "ji haan"}
+    selling_intent = any(k in normalized for k in ["sell", "listing", "list my", "beowned", "property", "flat", "apartment", "bhk", "villa", "office", "shop"])
+    explicit_no = (
+        normalized in {"no", "n", "nope", "not interested", "not now", "decline", "no thanks", "nah"}
+        or "not interested" in normalized
+        or normalized.startswith("no,")
+        or normalized.startswith("no ")
+    )
+    now = utcnow().isoformat()
+    if explicit_yes or (selling_intent and not explicit_no):
+        draft["sub_state"] = None
+        draft["status"] = "collecting_details"
+        draft["interest_event"] = {"accepted": True, "at": now, "channel": channel}
+    elif explicit_no:
+        draft["sub_state"] = None
+        draft["status"] = "declined"
+        draft["interest_event"] = {"accepted": False, "at": now, "channel": channel}
+    else:
+        draft["sub_state"] = "AWAITING_INTEREST"
+        draft["status"] = "awaiting_interest"
+        draft["interest_event"] = {"accepted": None, "reason": "explicit_yes_no_required", "at": now, "channel": channel}
+    return draft
+
+
 def handle_fee_consent_message(draft: dict, text: str, channel: str) -> dict:
     """Handle AWAITING_FEE_CONSENT sub-state. Only explicit YES advances."""
     data = dict(draft.get("data", {}))
@@ -271,10 +304,22 @@ def advance_draft(draft: dict, prop_seq: Optional[int] = None) -> dict:
     data = draft.get("data", {})
     ensure_flags(draft)
 
+    # Interest gate takes precedence until resolved
+    if draft.get("status") == "declined":
+        draft["sub_state"] = None
+        draft["completion_pct"] = 0.0
+        draft["validation_errors"] = []
+        return draft
+    if draft.get("sub_state") == "AWAITING_INTEREST" or draft.get("status") == "awaiting_interest":
+        draft["sub_state"] = "AWAITING_INTEREST"
+        draft["status"] = "awaiting_interest"
+        draft["completion_pct"] = compute_progress(draft)
+        draft["validation_errors"] = validate_cross_fields(data)
+        return draft
+
     # PROP-ID after Stage 1 complete
     if stage_complete("Property Type & Location", draft) and not draft.get("prop_id"):
         if prop_seq is None:
-            # fallback deterministic-ish from timestamp
             prop_seq = int(datetime.now(timezone.utc).timestamp()) % 1_000_000
         draft["prop_id"] = generate_prop_id(prop_seq)
 
@@ -318,3 +363,37 @@ def fee_consent_prompt() -> str:
         "By replying with an explicit YES, you agree to these fees and the Terms & Conditions. "
         "Reply with: YES (to proceed) or NO (to stop)."
     )
+
+
+def get_missing_items(draft: dict) -> list[dict]:
+    """Return exact missing required fields/docs for the draft."""
+    data = draft.get("data", {})
+    ptype = data.get("property_type") or draft.get("property_type")
+    missing = []
+    for stage in get_applicable_stages(draft):
+        for spec in get_stage_fields(stage, ptype):
+            if not spec.required:
+                continue
+            if stage == "Media & Legal Docs" and spec.name not in LEGAL_DOC_TYPES:
+                continue
+            if _is_empty(data.get(spec.name)):
+                missing.append({"name": spec.name, "label": spec.label, "stage": stage})
+    # dedupe
+    seen = set(); out=[]
+    for m in missing:
+        if m["name"] in seen: continue
+        seen.add(m["name"]); out.append(m)
+    return out
+
+
+def build_completion_summary(draft: dict) -> dict:
+    missing = get_missing_items(draft)
+    pct = compute_progress(draft)
+    return {
+        "completion_pct": pct,
+        "missing_count": len(missing),
+        "missing_items": missing,
+        "stage": draft.get("stage"),
+        "status": draft.get("status"),
+        "prop_id": draft.get("prop_id"),
+    }

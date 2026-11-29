@@ -27,15 +27,26 @@ def create_upload_token(prop_id: str, ttl_minutes: Optional[int] = None) -> str:
 
 def verify_upload_token(token: str, prop_id: Optional[str] = None) -> dict[str, Any]:
     settings = get_settings()
-    max_age = settings.upload_token_ttl_minutes * 60
-    if max_age <= 0:
-        raise ValueError("upload_token_expired")
+    global_max_age = settings.upload_token_ttl_minutes * 60
     try:
-        payload = _serializer().loads(token, max_age=max_age)
+        payload = _serializer().loads(token, max_age=max(global_max_age, 24 * 3600))
     except SignatureExpired as e:
         raise ValueError("upload_token_expired") from e
     except BadSignature as e:
         raise ValueError("upload_token_invalid") from e
+
+    # Enforce token-specific TTL (embedded) and global TTL cap
+    try:
+        iat = datetime.fromisoformat(payload.get("iat"))
+        token_ttl_minutes = int(payload.get("ttl_minutes", settings.upload_token_ttl_minutes))
+    except Exception as e:  # noqa: BLE001
+        raise ValueError("upload_token_invalid") from e
+    effective_max_age = min(global_max_age, token_ttl_minutes * 60)
+    if effective_max_age <= 0:
+        raise ValueError("upload_token_expired")
+    age = (datetime.now(timezone.utc) - iat).total_seconds()
+    if age > effective_max_age:
+        raise ValueError("upload_token_expired")
 
     if payload.get("purpose") != "upload":
         raise ValueError("upload_token_invalid_purpose")
