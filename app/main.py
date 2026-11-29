@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
+
+import httpx
 from pathlib import Path
 from typing import Any, Optional
 
