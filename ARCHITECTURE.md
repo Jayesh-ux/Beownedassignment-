@@ -123,3 +123,6 @@ beowned-seller-agent/
 - **WhatsApp Business**: approved templates, opt-in, quality/rate monitoring.
 - **Voice**: caller consent, recording disclosures, secure storage, lawful processing.
 - **Security**: secrets manager, RBAC, audit exports, vulnerability management, backup/restore.
+
+## 12. Future / Phase 2 Roadmap
+- **Bot-assisted end-to-end submission (proposal):** once core draft handoff is live, expand the chatbot and voice agent to full end-to-end bot-assisted submission. This includes time-boxed 5-minute verified upload links, guided field completion, and automated OCR/vision document verification with human-review fallback for low-confidence or sensitive checks.
