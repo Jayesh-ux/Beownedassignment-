@@ -29,6 +29,14 @@
       </div>
     </header>
 
+    <div id="channel-status-strip" class="glass rounded-xl p-3 mb-4">
+      <div class="flex items-center justify-between gap-3 flex-wrap">
+        <div class="text-sm font-medium">Live Channel Status</div>
+        <div id="channel-status-updated" class="text-xs muted">Loading...</div>
+      </div>
+      <div id="channel-status-badges" class="mt-2 flex flex-wrap gap-2 text-xs"></div>
+    </div>
+
     <section id="panel-seller" class="grid md:grid-cols-3 gap-4">
       <div class="md:col-span-2 glass rounded-2xl p-4">
         <div class="flex items-center justify-between mb-3">
@@ -95,7 +103,7 @@
       </div>
       <div class="grid md:grid-cols-2 gap-4">
         <div class="glass rounded-2xl p-4">
-          <h3 class="font-medium mb-2">Lead Detail / Audit</h3>
+          <h3 class="font-medium mb-2">Lead Detail / Live Audit &amp; Retry Log</h3>
           <pre id="lead-detail" class="text-xs bg-black/20 p-2 rounded-lg h-96 overflow-auto">Select a lead.</pre>
         </div>
         <div class="glass rounded-2xl p-4 space-y-3">
@@ -127,7 +135,7 @@ function updateDraftUI(d){ activeDraftId=d.id; activePropId=d.prop_id; document.
 function renderSummary(summary, links){ if(!summary) return; document.getElementById('summary-score').textContent = `Completion: ${summary.completion_pct}% (${summary.missing_count||0} missing)`; const missing = (summary.missing_items||[]).map(m=>m.label).join(', '); document.getElementById('summary-missing').textContent = 'Missing: ' + (missing || 'None'); const a=document.getElementById('summary-upload'); if(links && links.upload_url){ a.href=links.upload_url; a.textContent='1-click 5-min secure upload/resume link'; a.classList.remove('pointer-events-none'); } else { a.href='#'; a.textContent='Upload link available after PROP-ID is minted'; }
 }
 async function sendChat(textOverride=null, channel='web'){ const input=document.getElementById('chat-input'); const text=(textOverride ?? input.value).trim(); if(!text) return; appendChat('user', `[${channel}] ${text}`); input.value=''; try{ const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller', channel, text, draft_id:activeDraftId, prop_id:activePropId})}); const data=await res.json(); if(data.reply) appendChat('assistant', data.reply); if(data.draft) updateDraftUI(data.draft); renderSummary(data.draft_summary, data.resume_links); if(data.error) appendChat('system','Error: '+data.error); }catch(e){ appendChat('system','Request failed: '+e); } }
-async function loadLeads(){ const res=await fetch('/api/admin/leads'); const data=await res.json(); const body=document.getElementById('leads-body'); const rows=(data.leads||[]); if(!rows.length){ body.innerHTML='<tr><td class="p-2 muted" colspan="10">No leads yet.</td></tr>'; return; } body.innerHTML=rows.map(l=>`<tr class="border-b border-white/5"><td class="p-2 font-mono text-xs">${l.prop_id||'-'}</td><td class="p-2">${l.seller_id}</td><td class="p-2">${l.channel}</td><td class="p-2">${l.stage}</td><td class="p-2">${l.status}</td><td class="p-2">${l.completion_pct}%</td><td class="p-2 text-xs">${(l.admin_flags||[]).join(', ')||'-'}</td><td class="p-2">${l.duplicate_status}</td><td class="p-2">${l.human_review_status}</td><td class="p-2"><button class="text-blue-300 underline" onclick="selectDraft('${l.id}')">View</button></td></tr>`).join(''); }
+async function loadLeads(){ const res=await fetch('/api/admin/leads'); const data=await res.json(); const body=document.getElementById('leads-body'); const rows=(data.leads||[]); if(!rows.length){ body.innerHTML='<tr><td class="p-2 muted" colspan="10">No leads yet.</td></tr>'; return; } body.innerHTML=rows.map(l=>{ const flags=[...(l.admin_flags||[])]; const d=l.data||{}; const ver=[]; if(d.is_owner===true) ver.push('OWNER'); if(d.fee_consent===true) ver.push('FEE'); if(d.tc_consent===true) ver.push('T&C'); if(l.human_review_status==='approved') ver.push('APPROVED'); const flagHtml=(flags.length?flags.map(f=>`<span class="inline-block px-1.5 py-0.5 rounded bg-amber-900/50 text-amber-200 mr-1 mb-1">${f}</span>`).join(''):'-') + (ver.length?`<div class="mt-1">${ver.map(v=>`<span class="inline-block px-1.5 py-0.5 rounded bg-emerald-900/50 text-emerald-200 mr-1 mb-1">${v}</span>`).join('')}</div>`:''); return `<tr class="border-b border-white/5"><td class="p-2 font-mono text-xs">${l.prop_id||'-'}</td><td class="p-2">${l.seller_id}</td><td class="p-2">${l.channel}</td><td class="p-2">${l.stage}</td><td class="p-2">${l.status}</td><td class="p-2">${l.completion_pct}%</td><td class="p-2 text-xs">${flagHtml}</td><td class="p-2">${l.duplicate_status}</td><td class="p-2">${l.human_review_status}</td><td class="p-2"><button class="text-blue-300 underline" onclick="selectDraft('${l.id}')">View</button></td></tr>`; }).join(''); }
 async function selectDraft(id){ selectedDraftId=id; document.getElementById('selected-draft').textContent=id; const res=await fetch('/api/admin/leads/'+id); const data=await res.json(); document.getElementById('lead-detail').textContent=JSON.stringify(data, null, 2); if(data.draft) updateDraftUI(data.draft); }
 async function hitl(decision){ if(!selectedDraftId) return alert('Select a draft first'); const res=await fetch(`/api/admin/leads/${selectedDraftId}/decision`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note:'admin dashboard action'})}); const data=await res.json(); await selectDraft(selectedDraftId); await loadLeads(); alert('HITL: '+JSON.stringify(data.draft?.human_review_status||data)); }
 async function dupAction(action){ const matchId=document.getElementById('match-id').value.trim(); if(!matchId) return alert('Enter match ID from detail panel'); const res=await fetch(`/api/admin/duplicates/${matchId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}); const data=await res.json(); if(selectedDraftId) await selectDraft(selectedDraftId); await loadLeads(); alert('Duplicate action: '+JSON.stringify(data)); }
@@ -140,6 +148,30 @@ function stopVoiceSim(){ document.getElementById('voice-log').textContent += '\n
 function fillBolnaSample(){ document.getElementById('voice-transcript').value='Bolna transcript: I want to sell my 2BHK in Pune, ABC Heights, A-101, 411045. I am the owner. Carpet 980, built up 1100, floor 3 of 10, furnished, price 1.02 Cr including taxes.'; }
 async function sendVoiceTranscript(){ const t=document.getElementById('voice-transcript').value.trim(); if(!t) return; await sendChat(t,'voice'); document.getElementById('voice-log').textContent += '\nTranscript sent to pipeline.'; }
 function seedDemo(){ alert('Run: .venv/bin/python scripts/seed_mock_data.py (or python scripts/seed_mock_data.py). Seed creates PROP-000001/2/3 for duplicate detection demo.'); }
+async function loadChannelStatus(){
+  try{
+    const res = await fetch('/api/health/channels');
+    const data = await res.json();
+    const wrap = document.getElementById('channel-status-badges');
+    const updated = document.getElementById('channel-status-updated');
+    if(!wrap) return;
+    const items = data.channels || [];
+    wrap.innerHTML = items.map(c => {
+      const live = !!c.live;
+      const configured = !!c.configured;
+      const cls = live ? 'bg-emerald-900/60 text-emerald-200 border-emerald-500/30' : (configured ? 'bg-amber-900/60 text-amber-200 border-amber-500/30' : 'bg-rose-900/60 text-rose-200 border-rose-500/30');
+      const dot = live ? 'bg-emerald-400' : (configured ? 'bg-amber-400' : 'bg-rose-400');
+      const label = live ? 'LIVE' : (configured ? 'DEGRADED' : 'NOT CONFIGURED');
+      const detail = c.detail ? ` · ${String(c.detail)}` : '';
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${cls}"><span class="w-2 h-2 rounded-full ${dot}"></span><span class="font-medium">${c.channel}</span><span class="opacity-80">${label}${detail}</span></span>`;
+    }).join('');
+    if(updated) updated.textContent = 'Updated ' + new Date().toLocaleTimeString();
+  }catch(e){
+    const updated = document.getElementById('channel-status-updated');
+    if(updated) updated.textContent = 'Status unavailable';
+  }
+}
+
 async function pollLive(){
   try{
     if(currentTab==='admin'){ await loadLeads(); if(selectedDraftId) await selectDraft(selectedDraftId); }
@@ -148,7 +180,9 @@ async function pollLive(){
 }
 function buildSummaryFromDraft(d){ const data=d.data||{}; return {completion_pct:d.completion_pct||0, missing_count:(d.missing_count||0), missing_items:[]}; }
 function buildLinksFromDraft(d){ return d.resume_links || null; }
+loadChannelStatus();
 setInterval(pollLive, 3000);
+setInterval(loadChannelStatus, 15000);
 </script>
 </body>
 </html>

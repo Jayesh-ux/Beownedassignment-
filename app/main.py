@@ -59,6 +59,40 @@ async def health() -> dict[str, Any]:
     return {"ok": True, "env": settings.app_env, "llm_provider": settings.llm_provider}
 
 
+@app.get("/api/health/channels")
+async def health_channels() -> dict[str, Any]:
+    settings = get_settings()
+
+    async def _waakg_status() -> dict[str, Any]:
+        if not settings.waakg_base_url:
+            return {"channel": "WA-AKG", "configured": False, "live": False, "detail": "not_configured"}
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                r = await client.get(
+                    f"{settings.waakg_base_url.rstrip('/')}/api/sessions",
+                    headers={"X-API-Key": settings.waakg_api_key} if settings.waakg_api_key else {},
+                )
+            if not r.is_success:
+                return {"channel": "WA-AKG", "configured": True, "live": False, "detail": f"http_{r.status_code}"}
+            data = r.json()
+            sessions = data.get("data", data) if isinstance(data, dict) else data
+            connected = any(str(s.get("status", "")).upper() == "CONNECTED" for s in sessions if isinstance(s, dict))
+            return {"channel": "WA-AKG", "configured": True, "live": bool(connected), "detail": "connected" if connected else "reachable_not_connected"}
+        except Exception:
+            return {"channel": "WA-AKG", "configured": True, "live": False, "detail": "unreachable"}
+
+    waakg = await _waakg_status()
+    channels = [
+        {"channel": "Web", "configured": True, "live": True, "detail": "app_running"},
+        waakg,
+        {"channel": "TextBee", "configured": bool(settings.textbee_api_key and settings.textbee_device_id), "live": bool(settings.textbee_api_key and settings.textbee_device_id), "detail": "configured" if settings.textbee_api_key and settings.textbee_device_id else "not_configured"},
+        {"channel": "Gmail", "configured": bool(settings.smtp_host and settings.email_address and settings.email_app_password), "live": bool(settings.smtp_host and settings.email_address and settings.email_app_password), "detail": "smtp_imap_configured" if settings.smtp_host and settings.email_address and settings.email_app_password else "not_configured"},
+        {"channel": "Bolna", "configured": bool(settings.bolna_api_key and settings.bolna_agent_id), "live": bool(settings.bolna_api_key and settings.bolna_agent_id), "detail": "configured" if settings.bolna_api_key and settings.bolna_agent_id else "not_configured"},
+        {"channel": "agent_bridge LLM", "configured": True, "live": settings.llm_provider in {"agent_bridge", "deterministic_fallback", "env_api"}, "detail": settings.llm_provider},
+    ]
+    return {"ok": True, "channels": channels}
+
+
 def _draft_to_dict(d: ListingDraft) -> dict[str, Any]:
     return {
         "id": d.id,
