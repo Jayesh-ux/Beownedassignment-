@@ -208,7 +208,13 @@ async def _get_or_create_draft(db: AsyncSession, sender_id: str, channel: str, d
         res = await db.execute(select(ListingDraft).where(ListingDraft.prop_id == prop_id))
         draft = res.scalar_one_or_none()
     if not draft:
-        res = await db.execute(select(ListingDraft).where(ListingDraft.seller_id == sender_id).order_by(ListingDraft.updated_at.desc()).limit(1))
+        # Isolate sessions per channel so WA-AKG/TextBee/Gmail/Bolna/web don't share buffers
+        res = await db.execute(
+            select(ListingDraft)
+            .where(ListingDraft.seller_id == sender_id, ListingDraft.channel == channel)
+            .order_by(ListingDraft.updated_at.desc())
+            .limit(1)
+        )
         draft = res.scalar_one_or_none()
     if not draft:
         draft = ListingDraft(seller_id=sender_id, channel=channel, data={}, admin_flags=[], validation_errors=[])
@@ -239,15 +245,29 @@ async def _run_duplicate_detection(db: AsyncSession, draft: ListingDraft) -> lis
         "property_type": p.property_type, "bhk": p.bhk, "carpet_area": p.carpet_area, "price": p.price,
     } for p in res.scalars().all() ]
     matches = find_duplicate_candidates(candidate, catalog, threshold=55.0)
+    settings = get_settings()
+    bypass = bool(settings.bypass_duplicate_review)
     # persist pending matches (simple: replace pending for draft)
     existing_res = await db.execute(select(DuplicateMatch).where(DuplicateMatch.draft_id == draft.id, DuplicateMatch.status == "pending"))
     for old in existing_res.scalars().all():
         old.status = "superseded"
     for m in matches:
-        db.add(DuplicateMatch(draft_id=draft.id, matched_prop_id=str(m.get("matched_prop_id")), score=float(m.get("score", 0)), reasons=m.get("reasons", []), status="pending"))
+        db.add(DuplicateMatch(
+            draft_id=draft.id,
+            matched_prop_id=str(m.get("matched_prop_id")),
+            score=float(m.get("score", 0)),
+            reasons=m.get("reasons", []),
+            status="ignored" if bypass else "pending",
+        ))
     if matches:
-        draft.duplicate_status = "review"
-        await log_event(db, draft_id=draft.id, event_type="duplicate_review_flagged", channel="system", detail={"matches": matches})
+        if bypass:
+            draft.duplicate_status = "ignored"
+            if draft.status == "duplicate_review":
+                draft.status = "collecting_details"
+            await log_event(db, draft_id=draft.id, event_type="duplicate_review_bypassed", channel="system", detail={"matches": matches, "bypass": True})
+        else:
+            draft.duplicate_status = "review"
+            await log_event(db, draft_id=draft.id, event_type="duplicate_review_flagged", channel="system", detail={"matches": matches})
     elif draft.duplicate_status == "review":
         # keep review until admin acts; don't auto-clear
         pass
@@ -370,7 +390,10 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
         # Persist draft before duplicate detection
         _apply_draft_dict(draft, draft_dict)
         matches = await _run_duplicate_detection(db, draft)
-        if matches and draft.duplicate_status == "review":
+        bypass_dup = bool(get_settings().bypass_duplicate_review)
+        if bypass_dup and draft.status == "duplicate_review":
+            draft.status = "collecting_details"
+        if matches and draft.duplicate_status == "review" and not bypass_dup:
             draft.status = "duplicate_review"
 
         if not assistant_reply:

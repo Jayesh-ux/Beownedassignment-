@@ -121,8 +121,8 @@ async def test_channel_followup_summary_score_resume_links():
         assert data["resume_links"]["upload_url"]
         assert "/upload/" in data["resume_links"]["upload_url"]
 
-        # Bolna post-call should trigger followups
-        r2 = await ac.post("/webhooks/bolna", json={"call_id": "c1", "phone_number": "+911234567890", "transcript": "Selling 2BHK in Mumbai Andheri West Sea View 400053 A-1203 owner"})
+        # Bolna post-call should trigger followups (isolated channel session)
+        r2 = await ac.post("/webhooks/bolna", json={"call_id": "c1", "phone_number": "+911234567890", "transcript": "Yes interested. Selling 2BHK Apartment in Mumbai Andheri West Sea View 400053 A-1203, I am the owner."})
         d2 = r2.json()
         assert d2["ok"] is True
         assert "followups" in d2

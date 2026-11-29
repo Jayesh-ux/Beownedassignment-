@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     allowed_test_numbers: str = "+911234567890"
     demo_mode: bool = True
+    bypass_duplicate_review: bool = False
 
     waakg_base_url: str = ""
     waakg_api_key: str = ""
