@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -59,6 +60,10 @@ async def health() -> dict[str, Any]:
     return {"ok": True, "env": settings.app_env, "llm_provider": settings.llm_provider}
 
 
+_WAAKG_HEALTH_CACHE: dict[str, Any] = {"ts": 0.0, "value": None}
+_WAAKG_HEALTH_TTL_SECONDS = 15.0
+
+
 @app.get("/api/health/channels")
 async def health_channels() -> dict[str, Any]:
     settings = get_settings()
@@ -66,20 +71,28 @@ async def health_channels() -> dict[str, Any]:
     async def _waakg_status() -> dict[str, Any]:
         if not settings.waakg_base_url:
             return {"channel": "WA-AKG", "configured": False, "live": False, "detail": "not_configured"}
+        now = time.monotonic()
+        cached = _WAAKG_HEALTH_CACHE.get("value")
+        if cached and (now - float(_WAAKG_HEALTH_CACHE.get("ts", 0.0))) < _WAAKG_HEALTH_TTL_SECONDS:
+            return cached
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(timeout=8.0) as client:
                 r = await client.get(
                     f"{settings.waakg_base_url.rstrip('/')}/api/sessions",
                     headers={"X-API-Key": settings.waakg_api_key} if settings.waakg_api_key else {},
                 )
             if not r.is_success:
-                return {"channel": "WA-AKG", "configured": True, "live": False, "detail": f"http_{r.status_code}"}
-            data = r.json()
-            sessions = data.get("data", data) if isinstance(data, dict) else data
-            connected = any(str(s.get("status", "")).upper() == "CONNECTED" for s in sessions if isinstance(s, dict))
-            return {"channel": "WA-AKG", "configured": True, "live": bool(connected), "detail": "connected" if connected else "reachable_not_connected"}
+                value = {"channel": "WA-AKG", "configured": True, "live": False, "detail": f"http_{r.status_code}"}
+            else:
+                data = r.json()
+                sessions = data.get("data", data) if isinstance(data, dict) else data
+                connected = any(str(s.get("status", "")).upper() == "CONNECTED" for s in sessions if isinstance(s, dict))
+                value = {"channel": "WA-AKG", "configured": True, "live": bool(connected), "detail": "connected" if connected else "reachable_not_connected"}
         except Exception:
-            return {"channel": "WA-AKG", "configured": True, "live": False, "detail": "unreachable"}
+            value = {"channel": "WA-AKG", "configured": True, "live": False, "detail": "unreachable"}
+        _WAAKG_HEALTH_CACHE["ts"] = now
+        _WAAKG_HEALTH_CACHE["value"] = value
+        return value
 
     waakg = await _waakg_status()
     channels = [
