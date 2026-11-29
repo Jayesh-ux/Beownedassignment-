@@ -80,7 +80,7 @@ def required_core_fields(property_type: Optional[str], draft_data: dict) -> list
 
 
 def compute_progress(draft: dict) -> float:
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     property_type = data.get("property_type") or draft.get("property_type")
     if not property_type:
         # only stage 1 fields considered
@@ -123,21 +123,24 @@ def validate_cross_fields(data: dict) -> list[str]:
     except Exception:
         pass
 
-    tax = data.get("tax_inclusion")
+    tax = data.get("tax_inclusive") if data.get("tax_inclusive") is not None else data.get("tax_inclusion")
     if tax is not None and tax not in {"Including taxes", "Excluding taxes"}:
-        errors.append("tax_inclusion must be 'Including taxes' or 'Excluding taxes'")
+        errors.append("tax_inclusive must be 'Including taxes' or 'Excluding taxes'")
     return errors
 
 
 def apply_updates(draft: dict, updates: dict, source: str = "llm") -> dict:
     """Apply updates to draft data. LLM/source updates cannot write llm_writable=False fields."""
-    data = dict(draft.get("data", {}))
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     property_type = updates.get("property_type") or data.get("property_type") or draft.get("property_type")
     specs = get_spec_map(property_type)
     applied = {}
     rejected = {}
 
     for key, raw_value in updates.items():
+        # aliases
+        if key == "tax_inclusion":
+            key = "tax_inclusive"
         spec = specs.get(key)
         if not spec:
             # allow unknown? no, ignore to be safe
@@ -173,7 +176,7 @@ def ensure_flags(draft: dict) -> None:
 
 
 def stage_complete(stage: str, draft: dict) -> bool:
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     ptype = data.get("property_type") or draft.get("property_type")
     if stage == "Included Furnishings" and data.get("furnishing") == "Unfurnished":
         return True
@@ -193,7 +196,7 @@ def stage_complete(stage: str, draft: dict) -> bool:
 
 
 def first_incomplete_stage(draft: dict) -> str:
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     for stage in get_applicable_stages(draft):
         if not stage_complete(stage, draft):
             return stage
@@ -201,7 +204,7 @@ def first_incomplete_stage(draft: dict) -> str:
 
 
 def get_next_missing_fields(draft: dict, max_questions: int = 3) -> list[dict]:
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     ptype = data.get("property_type") or draft.get("property_type")
     stage = first_incomplete_stage(draft)
     fields = get_stage_fields(stage, ptype)
@@ -300,8 +303,15 @@ def handle_fee_consent_message(draft: dict, text: str, channel: str) -> dict:
     return draft
 
 
+def _normalize_data_aliases(data: dict) -> dict:
+    if "tax_inclusion" in data and "tax_inclusive" not in data:
+        data["tax_inclusive"] = data["tax_inclusion"]
+    return data
+
+
 def advance_draft(draft: dict, prop_seq: Optional[int] = None) -> dict:
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
+    draft["data"] = data
     ensure_flags(draft)
 
     # Interest gate takes precedence until resolved
@@ -367,7 +377,7 @@ def fee_consent_prompt() -> str:
 
 def get_missing_items(draft: dict) -> list[dict]:
     """Return exact missing required fields/docs for the draft."""
-    data = draft.get("data", {})
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
     ptype = data.get("property_type") or draft.get("property_type")
     missing = []
     for stage in get_applicable_stages(draft):

@@ -127,3 +127,80 @@ async def test_channel_followup_summary_score_resume_links():
         assert d2["ok"] is True
         assert "followups" in d2
         assert "bolna_whatsapp" in d2["followups"] or "bolna_sms" in d2["followups"]
+
+
+@pytest.mark.asyncio
+async def test_commercial_branching_bhk_skipped_workstations_power_backup_required():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # create commercial lead
+        r = await ac.post("/api/chat", json={"sender_id":"comm1","channel":"web","text":"I want to sell my Office in Pune Baner Biz Park 411045 unit 501 I am owner"})
+        d = r.json()["draft"]
+        data = d["data"]
+        assert data.get("property_type") in {"Office","Commercial"}
+        # BHK should not be required/missing for commercial; workstations/power_backup should appear in flow
+        missing = [m["name"] for m in d.get("draft_summary",{}).get("missing_items",[])]
+        assert "bhk" not in missing
+        assert "bathrooms" not in missing
+        assert "balconies" not in missing
+        # workstations or power_backup should be relevant missing fields at some stage
+        # advance with core commercial fields
+        r2 = await ac.post("/api/chat", json={"sender_id":"comm1","channel":"web","text":"carpet 1200 builtup 1400 floor 5 total 10 furnishing Furnished workstations 20 availability next month parking 2 power backup Available"})
+        d2 = r2.json()["draft"]
+        assert d2["data"].get("workstations") == 20
+        assert d2["data"].get("power_backup") == "Available"
+
+
+@pytest.mark.asyncio
+async def test_tax_inclusive_mandatory_and_alias():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"Sell 2BHK Apartment/Flat Pune Baner ABC Heights 411045 A-101 owner"})
+        # push to pricing
+        await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"carpet 900 builtup 1100 floor 2 total 5 bathrooms 2 balconies 1"})
+        await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"Furnished East 5 years availability next month parking 1 power backup Partial water Municipal gas pipeline yes"})
+        await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"amenities Lift, Security. intent Sell immediately negotiable yes"})
+        r2 = await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"price 75 lakh maintenance 2000"})
+        missing = [m["name"] for m in r2.json().get("draft_summary",{}).get("missing_items",[])]
+        assert "tax_inclusive" in missing or "tax_inclusion" in missing
+        r3 = await ac.post("/api/chat", json={"sender_id":"tax1","channel":"web","text":"including taxes"})
+        d3 = r3.json()["draft"]
+        assert d3["data"].get("tax_inclusive") in {"Including taxes"}
+
+
+@pytest.mark.asyncio
+async def test_channel_switch_link_dispatch():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/api/chat", json={"sender_id":"+911234567890","channel":"web","text":"Sell 2BHK Apartment/Flat Pune Baner ABC Heights 411045 A-101 owner"})
+        assert r.json()["draft"]["prop_id"]
+        r2 = await ac.post("/api/chat", json={"sender_id":"+911234567890","channel":"web","text":"Please send this on WhatsApp"})
+        data = r2.json()
+        assert data["draft"]["data"].get("preferred_handoff_channel") == "whatsapp"
+        assert data.get("handoff_result") is not None
+        assert "upload" in str(data.get("handoff_result")).lower() or "links" in str(data.get("handoff_result")).lower()
+
+
+@pytest.mark.asyncio
+async def test_bolna_never_accepts_voice_fee_consent():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/webhooks/bolna", json={"call_id":"cfee","phone_number":"+911234567890","transcript":"yes I agree to fees and terms, fee_consent yes tc_consent yes"})
+        d = r.json()["draft"]
+        assert d["data"].get("fee_consent") is not True
+        assert d["data"].get("tc_consent") is not True
+
+
+@pytest.mark.asyncio
+async def test_upload_complete_redirects_to_tracker():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.post("/api/chat", json={"sender_id":"u1","channel":"web","text":"Sell 2BHK Apartment/Flat Pune Baner ABC Heights 411045 A-101 owner"})
+        prop = r.json()["draft"]["prop_id"]
+        token = r.json()["resume_links"]["upload_url"].rsplit('/',1)[-1]
+        # complete with minimal form (no files, but endpoint should respond)
+        resp = await ac.post(f"/upload/{token}/complete", data={"field__city":"Pune"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["redirect"].startswith(f"/draft/{prop}")

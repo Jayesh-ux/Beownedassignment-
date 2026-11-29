@@ -22,6 +22,7 @@ import app.db as dbmod
 from app.db import AuditLog, ConversationMessage, DocumentRecord, DuplicateMatch, LLMJob, ListingDraft, PropertyCatalog, SessionLocal, get_db, init_db
 from app.discovery import find_duplicate_candidates
 from app.llm import extract_slots
+from app.schema import LEGAL_DOC_TYPES
 from app.state import (
     INTEREST_DECLINE_REPLY,
     INTEREST_PROMPT,
@@ -165,6 +166,42 @@ async def _run_duplicate_detection(db: AsyncSession, draft: ListingDraft) -> lis
     return matches
 
 
+def _detect_handoff_channel(text: str) -> str | None:
+    low = (text or "").lower()
+    if any(k in low for k in ["whatsapp", "wa-akg", "wa akg", "whats app"]):
+        return "whatsapp"
+    if any(k in low for k in ["sms", "textbee", "text message"]):
+        return "sms"
+    if any(k in low for k in ["email", "gmail", "mail"]):
+        return "email"
+    if any(k in low for k in ["web app", "webapp", "website", "web link", "web"]):
+        # avoid false positive on generic "web" alone; require switch intent
+        if any(k in low for k in ["send", "switch", "share", "link", "prefer", "on web", "web app"]):
+            return "web"
+    return None
+
+
+async def _dispatch_handoff(db: AsyncSession, draft: ListingDraft, channel: str, to: str) -> dict[str, Any]:
+    draft_dict = _draft_to_dict(draft)
+    text = _draft_summary_text(draft_dict, channel="whatsapp" if channel in {"whatsapp","web","email"} else "sms")
+    links = _resume_links(draft.prop_id)
+    payload = {"draft_summary": build_completion_summary(draft_dict), "links": links}
+    result = {"channel": channel, "ok": False}
+    try:
+        if channel == "whatsapp":
+            result = await WhatsAppAdapter().send(OutgoingResponse(text=text, channel="whatsapp", to=to, metadata=payload))
+        elif channel == "sms":
+            result = await SMSAdapter().send(OutgoingResponse(text=_draft_summary_text(draft_dict, channel="sms"), channel="sms", to=to, metadata=payload))
+        elif channel == "email":
+            result = await EmailAdapter().send(OutgoingResponse(text=text, channel="email", to=to, metadata={"subject":"Beowned Draft Summary & 5-min Completion Link", **payload}))
+        else:
+            result = {"ok": True, "channel": "web", "message": "Web in-app notification/link ready", "links": links}
+    except Exception as e:  # noqa: BLE001
+        result = {"ok": False, "channel": channel, "error": str(e)}
+    await log_event(db, draft_id=draft.id, event_type="handoff_dispatched", channel=channel, detail={"to": to, "result": result})
+    return result
+
+
 async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any]:
     draft = await _get_or_create_draft(db, event.sender_id, event.channel, prop_id=event.prop_id)
     msg = ConversationMessage(draft_id=draft.id, channel=event.channel, direction="inbound", sender=event.sender_id, text=event.text, payload=event.metadata or {})
@@ -182,6 +219,23 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
 
     assistant_reply = ""
     extraction: dict[str, Any] = {"extracted_slots": {}, "fallback_used": False, "provider": "none"}
+
+    # Channel switch / handoff request
+    requested_channel = _detect_handoff_channel(event.text)
+    handoff_result = None
+    assistant_reply_locked = False
+    locked_reply = ""
+    if requested_channel:
+        data = dict(draft.data or {})
+        data["preferred_handoff_channel"] = requested_channel
+        draft.data = data
+        draft_dict["data"] = data
+        await log_event(db, draft_id=draft.id, event_type="preferred_handoff_channel_set", channel=event.channel, detail={"preferred_handoff_channel": requested_channel})
+        if draft.prop_id:
+            handoff_result = await _dispatch_handoff(db, draft, requested_channel, event.sender_id)
+            assistant_reply = f"Got it — I’ll send your Draft Summary, Completion Score ({build_completion_summary(_draft_to_dict(draft))['completion_pct']}%), missing items, and secure 5-minute upload/resume link via {requested_channel.title()}. You can continue here anytime."
+            assistant_reply_locked = True
+            locked_reply = assistant_reply
 
     if draft_dict.get("sub_state") == "AWAITING_INTEREST" or draft_dict.get("status") == "awaiting_interest":
         draft_dict = handle_interest_message(draft_dict, event.text, event.channel)
@@ -204,6 +258,10 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
     elif draft_dict.get("status") != "declined" and draft_dict.get("sub_state") != "AWAITING_INTEREST":
         extraction = await extract_slots(db, draft_id=draft.id, text=event.text, draft_data=draft_dict["data"], property_type=draft_dict.get("property_type"), db_session_factory=dbmod.SessionLocal)
         slots = extraction.get("extracted_slots") or {}
+        # never accept voice fee consent from transcript
+        if event.channel in {"bolna", "voice"}:
+            slots.pop("fee_consent", None)
+            slots.pop("tc_consent", None)
         msg.extracted_slots = slots
         if slots:
             draft_dict = apply_updates(draft_dict, slots, source="llm")
@@ -254,19 +312,21 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
             text = _draft_summary_text(draft_dict_out, channel=event.channel)
             adapter = WhatsAppAdapter() if event.channel == "whatsapp" else SMSAdapter()
             followups[event.channel] = await adapter.send(OutgoingResponse(text=text, channel=event.channel, to=event.sender_id))
-        # Bolna post-call: trigger WhatsApp/SMS follow-up (respect allowlist)
+        # Bolna post-call: preferred channel, default WA-AKG + TextBee SMS fallback
         if event.channel == "bolna" and draft.prop_id:
-            wa_text = _draft_summary_text(draft_dict_out, channel="whatsapp")
-            sms_text = _draft_summary_text(draft_dict_out, channel="sms")
-            followups["bolna_whatsapp"] = await WhatsAppAdapter().send(OutgoingResponse(text=wa_text, channel="whatsapp", to=event.sender_id))
-            followups["bolna_sms"] = await SMSAdapter().send(OutgoingResponse(text=sms_text, channel="sms", to=event.sender_id))
-            await log_event(db, draft_id=draft.id, event_type="bolna_post_call_followup", channel="bolna", detail={"to": event.sender_id, "followups": followups})
+            pref = (draft_dict_out.get("data") or {}).get("preferred_handoff_channel")
+            targets = [pref] if pref in {"whatsapp","sms","email","web"} else ["whatsapp","sms"]
+            for ch in targets:
+                followups[f"bolna_{ch}"] = await _dispatch_handoff(db, draft, ch, event.sender_id)
+            await log_event(db, draft_id=draft.id, event_type="bolna_post_call_followup", channel="bolna", detail={"to": event.sender_id, "preferred": pref, "targets": targets, "followups": followups})
             await db.commit()
     except Exception as e:  # noqa: BLE001
         followups["error"] = str(e)
         await log_event(db, draft_id=draft.id, event_type="followup_error", channel=event.channel, status="error", detail={"error": str(e)})
         await db.commit()
 
+    if assistant_reply_locked and locked_reply:
+        assistant_reply = locked_reply
     return {
         "ok": True,
         "reply": assistant_reply,
@@ -276,6 +336,7 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
         "draft_summary": summary,
         "resume_links": links,
         "followups": followups,
+        "handoff_result": handoff_result,
     }
 
 
@@ -463,68 +524,130 @@ async def admin_hitl_decision(draft_id: str, request: Request, db: AsyncSession 
 
 
 # --- Upload magic link endpoint ---
-def _upload_page_html(token: str, prop_id: str, remaining_seconds: int) -> str:
+def _upload_page_html(token: str, prop_id: str, remaining_seconds: int, draft: dict, summary: dict) -> str:
     remaining_seconds = max(0, int(remaining_seconds))
+    data = draft.get("data", {})
+    missing = summary.get("missing_items", [])
+    missing_labels = [m["label"] for m in missing]
+    # prefilled read-only rows
+    rows = "".join([f"<tr><td class='p-2 border-b border-white/10 text-xs font-mono'>{k}</td><td class='p-2 border-b border-white/10 text-sm'>{v}</td></tr>" for k,v in data.items() if k not in {'uploaded_media'}])
+    missing_inputs = ""
+    # map pin
+    if any(m['name']=='map_pin' for m in missing) or not data.get('map_pin'):
+        missing_inputs += """<label class='block text-sm'>Map Pin (lat,lng or Google Maps URL)<input name='map_pin' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2' placeholder='18.5204,73.8567'></label>"""
+    # amenities
+    if any(m['stage']=='Amenities' for m in missing) or not data.get('amenities'):
+        missing_inputs += """<label class='block text-sm'>Amenities (comma-separated)<input name='amenities' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2' placeholder='Lift, Security, Parking'></label>"""
+    # written fee consent
+    if not data.get('fee_consent') or not data.get('tc_consent'):
+        missing_inputs += """
+        <div class='p-3 rounded border border-yellow-500/30 bg-yellow-500/10 text-sm'>
+          <div class='font-medium'>Written Fee & T&C Consent (required)</div>
+          <label class='block mt-2'><input type='checkbox' name='fee_consent' value='yes'> I agree to Platform Fee ₹17,900</label>
+          <label class='block mt-1'><input type='checkbox' name='tc_consent' value='yes'> I agree to Legal & Documentation Fee ₹27,900 and Terms & Conditions</label>
+        </div>"""
+    # remaining simple fields
+    for m in missing:
+        if m['name'] in {'map_pin','amenities','fee_consent','tc_consent'} or m['name'] in LEGAL_DOC_TYPES:
+            continue
+        if m['name'] in {'photos','video','included_furnishings'}:
+            continue
+        missing_inputs += f"<label class='block text-sm'>{m['label']} ({m['stage']})<input name='field__{m['name']}' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2'></label>"
+
+    legal_inputs = "".join([f"<label class='block text-sm'>{doc.replace('_',' ').title()}<input type='file' name='doc__{doc}' class='mt-1 w-full'></label>" for doc in LEGAL_DOC_TYPES])
     return f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Beowned Secure Upload</title><script src='https://cdn.tailwindcss.com'></script></head>
-<body class='bg-slate-950 text-slate-100 min-h-screen'><div class='max-w-3xl mx-auto p-6'>
-  <h1 class='text-2xl font-semibold'>Beowned Secure Upload</h1>
-  <p class='text-slate-400 mt-1'>Property: <span class='font-mono'>{prop_id}</span>. Upload property pictures and legal docs. Link expires in 5 minutes.</p>
-  <div class='mt-4 p-4 rounded-xl bg-white/5 border border-white/10'>
-    <div class='text-sm text-slate-400'>Time remaining</div>
-    <div id='timer' class='text-3xl font-mono mt-1'>05:00</div>
-    <div id='expired' class='hidden mt-2 text-red-400'>This upload link has expired. Please request a new resume/upload link.</div>
+<title>Beowned Completion</title><script src='https://cdn.tailwindcss.com'></script></head>
+<body class='bg-slate-950 text-slate-100 min-h-screen'><div class='max-w-6xl mx-auto p-6 space-y-4'>
+  <div class='flex justify-between items-start gap-4'><div><h1 class='text-2xl font-semibold'>Complete Your Beowned Listing</h1>
+  <p class='text-slate-400 mt-1'>Property: <span class='font-mono'>{prop_id}</span>. Pre-filled from Bolna/LLM. Complete missing details before link expires.</p></div>
+  <div class='p-4 rounded-xl bg-white/5 border border-white/10 text-center'><div class='text-sm text-slate-400'>Time remaining</div><div id='timer' class='text-3xl font-mono mt-1'>05:00</div><div id='expired' class='hidden mt-2 text-red-400 text-sm'>Link expired. Request a new 5-min link.</div></div></div>
+
+  <div class='grid md:grid-cols-2 gap-4'>
+    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Read-only Gathered Fields</h2><div class='overflow-auto max-h-96'><table class='w-full'>{rows or '<tr><td class="p-2 text-slate-400">No data yet</td></tr>'}</table></div></div>
+    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Completion Status</h2>
+      <div class='text-sm'>Score: <span class='font-semibold'>{summary.get('completion_pct',0)}%</span></div>
+      <div class='text-sm text-slate-400 mt-1'>Missing: {', '.join(missing_labels) if missing_labels else 'None'}</div>
+      <div class='mt-3 text-xs text-slate-400'>Upload rules: room-tagged photos ≤ 5 MB, video ≤ 30 MB, legal docs ≤ 5 MB.</div>
+    </div>
   </div>
-  <form id='upForm' class='mt-6 space-y-3 p-4 rounded-xl bg-white/5 border border-white/10' enctype='multipart/form-data'>
-    <label class='block text-sm'>Document/Image Type
-      <select name='doc_type' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2'>
-        <option value='hero'>Hero Image</option><option value='living_room'>Living Room</option><option value='bedroom'>Bedroom</option>
-        <option value='kitchen'>Kitchen</option><option value='bathroom'>Bathroom</option><option value='floor_plan'>Floor Plan</option>
-        <option value='index_2'>Index-2</option><option value='agreement_for_sale'>Agreement For Sale</option>
-        <option value='possession_letter'>Possession Letter</option><option value='share_certificate'>Share Certificate</option>
-        <option value='society_noc'>Society NOC</option><option value='video'>Property Video</option>
-      </select>
-    </label>
-    <label class='block text-sm'>File <input type='file' name='file' required class='mt-1 w-full'/></label>
-    <button id='submitBtn' class='px-4 py-2 rounded bg-blue-600 hover:bg-blue-500'>Upload</button>
+
+  <form id='completeForm' class='bg-white/5 border border-white/10 rounded-xl p-4 space-y-3' enctype='multipart/form-data'>
+    <h2 class='font-medium'>Complete Missing Details</h2>
+    {missing_inputs}
+    <div class='grid md:grid-cols-2 gap-3'>
+      <label class='block text-sm'>Room-tagged Photos (Hero/Living/Bedroom/Kitchen/Bathroom/Floor Plans)<input type='file' name='photos' multiple accept='image/*' class='mt-1 w-full'></label>
+      <label class='block text-sm'>Room Tag for uploaded photos<input name='room_tag' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2' placeholder='Living Room'></label>
+      <label class='block text-sm'>Walkthrough Video (≤30MB)<input type='file' name='video' accept='video/*' class='mt-1 w-full'></label>
+    </div>
+    <div class='grid md:grid-cols-2 gap-3'><div class='md:col-span-2 font-medium'>5 Legal Documents</div>{legal_inputs}</div>
+    <button id='submitBtn' class='px-4 py-2 rounded bg-blue-600 hover:bg-blue-500'>Submit & Track Listing</button>
   </form>
-  <pre id='out' class='mt-4 text-xs bg-black/30 p-3 rounded border border-white/10'></pre>
-  <a class='inline-block mt-4 text-blue-300 underline' href='/draft/{prop_id}?token={token}'>View Live Draft</a>
+  <pre id='out' class='text-xs bg-black/30 p-3 rounded border border-white/10'></pre>
 </div>
 <script>
-let remaining = {remaining_seconds};
-function renderTimer(){{
-  const m = String(Math.floor(Math.max(0,remaining)/60)).padStart(2,'0');
-  const s = String(Math.max(0,remaining)%60).padStart(2,'0');
-  document.getElementById('timer').textContent = `${{m}}:${{s}}`;
-  if(remaining <= 0){{ document.getElementById('expired').classList.remove('hidden'); document.getElementById('submitBtn').disabled=true; document.getElementById('submitBtn').classList.add('opacity-50'); }}
-}}
-renderTimer(); setInterval(()=>{{ remaining--; renderTimer(); }},1000);
-document.getElementById('upForm').addEventListener('submit', async (e)=>{{
+let remaining={remaining_seconds};
+function renderTimer(){{const m=String(Math.floor(Math.max(0,remaining)/60)).padStart(2,'0');const s=String(Math.max(0,remaining)%60).padStart(2,'0');document.getElementById('timer').textContent=`${{m}}:${{s}}`;if(remaining<=0){{document.getElementById('expired').classList.remove('hidden');document.getElementById('submitBtn').disabled=true;document.getElementById('submitBtn').classList.add('opacity-50');}}}}
+renderTimer(); setInterval(()=>{{remaining--;renderTimer();}},1000);
+document.getElementById('completeForm').addEventListener('submit', async (e)=>{{
   e.preventDefault(); if(remaining<=0) return; const fd=new FormData(e.target);
-  const res=await fetch('/upload/{token}', {{method:'POST', body:fd}}); const data=await res.json();
-  document.getElementById('out').textContent = JSON.stringify(data, null, 2);
-  if(data.ok){{ setTimeout(()=>location.href='/draft/{prop_id}?token={token}', 600); }}
+  const res=await fetch('/upload/{token}/complete', {{method:'POST', body:fd}}); const data=await res.json();
+  document.getElementById('out').textContent=JSON.stringify(data,null,2);
+  if(data.ok && data.redirect) location.href=data.redirect;
 }});
 </script></body></html>"""
 
 
-@app.get("/upload/{token}", response_class=HTMLResponse)
-async def upload_magic_page(token: str) -> Any:
+async def upload_magic_page(token: str, db: AsyncSession = Depends(get_db)) -> Any:
     try:
         payload = verify_upload_token(token)
     except ValueError as e:
         return HTMLResponse(f"<html><body style='font-family:sans-serif;padding:2rem'><h2>Upload link invalid or expired</h2><p>{e}</p><p>Please request a new 5-minute resume/upload link.</p></body></html>", status_code=400)
     prop_id = payload["prop_id"]
-    # compute remaining seconds from token age
-    from datetime import datetime, timezone
+    res = await db.execute(select(ListingDraft).where(ListingDraft.prop_id == prop_id))
+    draft = res.scalar_one_or_none()
+    if not draft:
+        raise HTTPException(status_code=404, detail="draft_not_found")
     try:
         iat = datetime.fromisoformat(payload.get("iat"))
         ttl = int(payload.get("ttl_minutes") or get_settings().upload_token_ttl_minutes)
         remaining = int((iat.timestamp() + ttl*60) - datetime.now(timezone.utc).timestamp())
     except Exception:
         remaining = get_settings().upload_token_ttl_minutes * 60
-    return HTMLResponse(_upload_page_html(token, prop_id, remaining))
+    draft_dict = _draft_to_dict(draft)
+    summary = build_completion_summary(draft_dict)
+    return HTMLResponse(_upload_page_html(token, prop_id, remaining, draft_dict, summary))
+
+
+async def _save_upload_file(prop_id: str, draft: ListingDraft, doc_type: str, upload, room_tag: str = "") -> dict[str, Any]:
+    filename = getattr(upload, "filename", "upload.bin") if upload else "upload.bin"
+    content = await upload.read() if upload and hasattr(upload, "read") else b""
+    size = len(content)
+    content_type = getattr(upload, "content_type", "") or ""
+    # size rules
+    if doc_type == "video" and size > 30 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="video_too_large_max_30mb")
+    if doc_type != "video" and size > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="file_too_large_max_5mb")
+    storage_dir = Path(".runtime/uploads") / prop_id
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = filename.replace("/", "_").replace("\\", "_")
+    out_path = storage_dir / safe_name
+    out_path.write_bytes(content)
+    rec = DocumentRecord(draft_id=draft.id, doc_type=doc_type, file_name=safe_name, content_type=content_type, size_bytes=size, storage_path=str(out_path), status="uploaded")
+    # verification
+    try:
+        from app.verification import get_verification_provider
+        provider = get_verification_provider()
+        if content_type.startswith("image/"):
+            vr = await provider.verify_room_photo(room_tag=room_tag or doc_type, file_path=str(out_path), metadata={"doc_type": doc_type})
+        elif content_type.startswith("video/") or doc_type == "video":
+            vr = await provider.verify_video(file_path=str(out_path), metadata={"doc_type": doc_type})
+        else:
+            vr = await provider.verify_document(doc_type=doc_type, file_path=str(out_path), metadata={})
+        rec.status = vr.status
+    except Exception:
+        rec.status = "uploaded"
+    return {"record": rec, "file_name": safe_name, "size_bytes": size, "content_type": content_type, "path": str(out_path)}
 
 
 @app.post("/upload/{token}")
@@ -540,33 +663,94 @@ async def upload_magic(token: str, request: Request, db: AsyncSession = Depends(
         raise HTTPException(status_code=404, detail="draft_not_found_for_prop")
     form = await request.form()
     doc_type = str(form.get("doc_type") or "document")
+    room_tag = str(form.get("room_tag") or doc_type)
     upload = form.get("file")
-    filename = getattr(upload, "filename", "upload.bin") if upload else "upload.bin"
-    content = await upload.read() if upload and hasattr(upload, "read") else b""
-    size = len(content)
-    storage_dir = Path(".runtime/uploads") / prop_id
-    storage_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = filename.replace("/", "_").replace("\\", "_")
-    out_path = storage_dir / safe_name
-    out_path.write_bytes(content)
-    rec = DocumentRecord(draft_id=draft.id, doc_type=doc_type, file_name=safe_name, content_type=getattr(upload, "content_type", "") or "", size_bytes=size, storage_path=str(out_path), status="uploaded")
+    saved = await _save_upload_file(prop_id, draft, doc_type, upload, room_tag=room_tag)
+    rec = saved["record"]
     db.add(rec)
     data = dict(draft.data or {})
-    from app.schema import LEGAL_DOC_TYPES
     if doc_type in LEGAL_DOC_TYPES:
-        data[doc_type] = str(out_path)
-    # store image/media refs in data for draft view
-    media_key = "uploaded_media"
-    media = list(data.get(media_key) or [])
-    media.append({"doc_type": doc_type, "file_name": safe_name, "path": str(out_path), "content_type": rec.content_type, "size_bytes": size})
-    data[media_key] = media
+        data[doc_type] = saved["path"]
+    media = list(data.get("uploaded_media") or [])
+    media.append({"doc_type": doc_type, "room_tag": room_tag, "file_name": saved["file_name"], "path": saved["path"], "content_type": saved["content_type"], "size_bytes": saved["size_bytes"], "verification_status": rec.status})
+    data["uploaded_media"] = media
     draft.data = data
+    draft_dict = advance_draft(_draft_to_dict(draft))
+    _apply_draft_dict(draft, draft_dict)
+    await log_event(db, draft_id=draft.id, event_type="document_uploaded", channel="magic_link", detail={"doc_type": doc_type, "file_name": saved["file_name"], "size_bytes": saved["size_bytes"], "verification_status": rec.status})
+    await db.commit()
+    return {"ok": True, "prop_id": prop_id, "doc_type": doc_type, "file_name": saved["file_name"], "size_bytes": saved["size_bytes"], "verification_status": rec.status, "draft_completion_pct": draft.completion_pct}
+
+
+@app.post("/upload/{token}/complete")
+async def upload_complete(token: str, request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    try:
+        payload = verify_upload_token(token)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    prop_id = payload["prop_id"]
+    res = await db.execute(select(ListingDraft).where(ListingDraft.prop_id == prop_id))
+    draft = res.scalar_one_or_none()
+    if not draft:
+        raise HTTPException(status_code=404, detail="draft_not_found_for_prop")
+
+    form = await request.form()
     draft_dict = _draft_to_dict(draft)
+    updates: dict[str, Any] = {}
+
+    # simple fields
+    for k, v in form.multi_items():
+        if k.startswith("field__") and v:
+            updates[k.replace("field__", "", 1)] = v
+    if form.get("map_pin"):
+        updates["map_pin"] = str(form.get("map_pin"))
+    if form.get("amenities"):
+        updates["amenities"] = str(form.get("amenities"))
+    room_tag = str(form.get("room_tag") or "Room")
+
+    # written fee consent (explicit checkboxes)
+    if form.get("fee_consent") == "yes" and form.get("tc_consent") == "yes":
+        draft_dict = handle_fee_consent_message(draft_dict, "YES", "web_upload")
+        await log_event(db, draft_id=draft.id, event_type="fee_consent_response", channel="web_upload", detail=draft_dict.get("consent_event", {}))
+
+    if updates:
+        draft_dict = apply_updates(draft_dict, updates, source="user_upload")
+        await log_event(db, draft_id=draft.id, event_type="upload_form_updates", channel="web_upload", detail={"updates": updates})
+
+    # files: photos multiple, video, legal docs
+    # photos
+    photos = form.getlist("photos") if hasattr(form, 'getlist') else []
+    data = dict(draft_dict.get("data") or {})
+    media = list(data.get("uploaded_media") or [])
+    for ph in photos:
+        if not getattr(ph, 'filename', ''):
+            continue
+        saved = await _save_upload_file(prop_id, draft, "photo", ph, room_tag=room_tag)
+        rec = saved["record"]; db.add(rec)
+        media.append({"doc_type": "photo", "room_tag": room_tag, "file_name": saved["file_name"], "path": saved["path"], "content_type": saved["content_type"], "size_bytes": saved["size_bytes"], "verification_status": rec.status})
+    # video
+    video = form.get("video")
+    if video and getattr(video, 'filename', ''):
+        saved = await _save_upload_file(prop_id, draft, "video", video, room_tag="Video")
+        rec = saved["record"]; db.add(rec)
+        media.append({"doc_type": "video", "room_tag": "Video", "file_name": saved["file_name"], "path": saved["path"], "content_type": saved["content_type"], "size_bytes": saved["size_bytes"], "verification_status": rec.status})
+        data["video"] = saved["path"]
+    # legal docs
+    for doc in LEGAL_DOC_TYPES:
+        f = form.get(f"doc__{doc}")
+        if f and getattr(f, 'filename', ''):
+            saved = await _save_upload_file(prop_id, draft, doc, f, room_tag=doc)
+            rec = saved["record"]; db.add(rec)
+            data[doc] = saved["path"]
+            media.append({"doc_type": doc, "room_tag": doc, "file_name": saved["file_name"], "path": saved["path"], "content_type": saved["content_type"], "size_bytes": saved["size_bytes"], "verification_status": rec.status})
+    data["uploaded_media"] = media
+    draft_dict["data"] = data
     draft_dict = advance_draft(draft_dict)
     _apply_draft_dict(draft, draft_dict)
-    await log_event(db, draft_id=draft.id, event_type="document_uploaded", channel="magic_link", detail={"doc_type": doc_type, "file_name": safe_name, "size_bytes": size})
+    await log_event(db, draft_id=draft.id, event_type="upload_complete_submitted", channel="web_upload", detail={"completion_pct": draft.completion_pct, "status": draft.status})
     await db.commit()
-    return {"ok": True, "prop_id": prop_id, "doc_type": doc_type, "file_name": safe_name, "size_bytes": size, "draft_completion_pct": draft.completion_pct}
+    redirect = f"/draft/{prop_id}?token={token}"
+    return {"ok": True, "prop_id": prop_id, "completion_pct": draft.completion_pct, "status": draft.status, "redirect": redirect}
 
 
 @app.get("/api/files/{doc_id}")
@@ -576,11 +760,8 @@ async def get_file(doc_id: str, db: AsyncSession = Depends(get_db)):
     if not doc or not Path(doc.storage_path).exists():
         raise HTTPException(status_code=404, detail="file_not_found")
     return FileResponse(doc.storage_path, filename=doc.file_name, media_type=doc.content_type or "application/octet-stream")
-
-
 @app.get("/draft/{prop_id}", response_class=HTMLResponse)
 async def draft_view(prop_id: str, token: str = "", db: AsyncSession = Depends(get_db)):
-    # token can be an upload token scoped to same prop; for prototype this is sufficient
     if token:
         try:
             verify_upload_token(token, prop_id=prop_id)
@@ -592,18 +773,29 @@ async def draft_view(prop_id: str, token: str = "", db: AsyncSession = Depends(g
         raise HTTPException(status_code=404, detail="draft_not_found")
     docs = (await db.execute(select(DocumentRecord).where(DocumentRecord.draft_id == draft.id).order_by(DocumentRecord.created_at.desc()))).scalars().all()
     imgs = []
+    doc_items = []
     for d in docs:
-        if (d.content_type or "").startswith("image/"):
-            imgs.append(f"<div class='border border-white/10 rounded p-2'><div class='text-xs text-slate-400'>{d.doc_type} - {d.file_name}</div><img src='/api/files/{d.id}' class='mt-2 max-h-48 rounded'/></div>")
-    docs_html = "".join([f"<li class='text-sm'><span class='font-mono'>{d.doc_type}</span> - {d.file_name} ({d.size_bytes} bytes)</li>" for d in docs])
+        badge = d.status or 'uploaded'
+        doc_items.append(f"<li class='text-sm flex items-center gap-2'><span class='font-mono'>{d.doc_type}</span><span>{d.file_name}</span><span class='px-2 py-0.5 rounded bg-emerald-700/30 text-emerald-300 text-xs'>{badge}</span></li>")
+        if (d.content_type or '').startswith('image/'):
+            imgs.append(f"<div class='border border-white/10 rounded p-2'><div class='text-xs text-slate-400'>{d.doc_type} - {d.file_name} <span class='text-emerald-300'>[{badge}]</span></div><img src='/api/files/{d.id}' class='mt-2 max-h-48 rounded'/></div>")
     data_rows = "".join([f"<tr><td class='p-2 border-b border-white/10 font-mono text-xs'>{k}</td><td class='p-2 border-b border-white/10 text-sm'>{v}</td></tr>" for k,v in (draft.data or {}).items() if k != 'uploaded_media'])
+    steps = ['Draft', 'Pending Review', 'Approved']
+    cur = 'Draft'
+    if draft.status in {'pending_human_review','duplicate_review','needs_info'}: cur='Pending Review'
+    if draft.status == 'approved': cur='Approved'
+    tracker = "".join([f"<div class='px-3 py-2 rounded-lg {'bg-blue-600' if s==cur else 'bg-white/10'}'>{s}</div>" for s in steps])
+    summary = build_completion_summary(_draft_to_dict(draft))
+    missing = ', '.join([m['label'] for m in summary.get('missing_items',[])]) or 'None'
     return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>Draft {prop_id}</title><script src='https://cdn.tailwindcss.com'></script></head>
 <body class='bg-slate-950 text-slate-100 min-h-screen'><div class='max-w-6xl mx-auto p-6 space-y-4'>
-  <div class='flex items-center justify-between'><div><h1 class='text-2xl font-semibold'>Draft {prop_id}</h1><p class='text-slate-400'>{draft.stage} / {draft.status} / {draft.completion_pct}%</p></div>
-  <a class='px-4 py-2 rounded bg-blue-600' href='/upload/{token}'>Upload Files</a></div>
+  <div class='flex items-center justify-between gap-4'><div><h1 class='text-2xl font-semibold'>Listing Tracker {prop_id}</h1><p class='text-slate-400'>{draft.stage} / {draft.status} / {draft.completion_pct}%</p></div>
+  <a class='px-4 py-2 rounded bg-blue-600' href='/upload/{token}'>5-min Completion Link</a></div>
+  <div class='flex gap-2 flex-wrap'>{tracker}</div>
+  <div class='bg-white/5 border border-white/10 rounded-xl p-4'><div class='font-medium'>Completion Score: {summary.get('completion_pct',0)}%</div><div class='text-sm text-slate-400 mt-1'>Missing: {missing}</div></div>
   <div class='grid md:grid-cols-2 gap-4'>
     <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Gathered Fields</h2><div class='overflow-auto'><table class='w-full'>{data_rows or '<tr><td class="p-2 text-slate-400">No data yet</td></tr>'}</table></div></div>
-    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Uploaded Docs/Media</h2><ul class='list-disc pl-5'>{docs_html or '<li class="text-slate-400">No uploads yet</li>'}</ul><div class='grid grid-cols-2 gap-2 mt-4'>{''.join(imgs) or '<div class="text-slate-400 text-sm">No image previews yet</div>'}</div></div>
+    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Uploaded Docs/Media + Verification</h2><ul class='list-disc pl-5 space-y-1'>{''.join(doc_items) or '<li class="text-slate-400">No uploads yet</li>'}</ul><div class='grid grid-cols-2 gap-2 mt-4'>{''.join(imgs) or '<div class="text-slate-400 text-sm">No image previews yet</div>'}</div></div>
   </div>
 </div></body></html>""")

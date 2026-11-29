@@ -31,7 +31,15 @@ LEGAL_DOC_TYPES = [
 
 RESIDENTIAL_TYPES = ["Apartment/Flat", "Villa", "Bungalow", "Farm House", "Row House"]
 COMMERCIAL_TYPES = ["Shop", "Office"]
-ALL_PROPERTY_TYPES = RESIDENTIAL_TYPES + COMMERCIAL_TYPES
+ALL_PROPERTY_TYPES = RESIDENTIAL_TYPES + COMMERCIAL_TYPES + ["Commercial", "Residential"]
+
+
+def property_category(property_type: Optional[str]) -> Optional[str]:
+    if property_type in COMMERCIAL_TYPES or property_type == "Commercial":
+        return "Commercial"
+    if property_type in RESIDENTIAL_TYPES or property_type == "Residential":
+        return "Residential"
+    return None
 
 RESIDENTIAL_AMENITIES = [
     "Lift", "Power Backup", "Park", "Gym", "Swimming Pool", "Security",
@@ -235,7 +243,14 @@ def is_field_applicable(spec: FieldSpec, property_type: Optional[str]) -> bool:
     if property_type is None:
         # before property type known, only show fields that apply to all
         return False
-    return property_type in spec.property_types
+    if property_type in spec.property_types:
+        return True
+    cat = property_category(property_type)
+    if cat == "Commercial" and spec.property_types == COMMERCIAL_TYPES:
+        return True
+    if cat == "Residential" and spec.property_types == RESIDENTIAL_TYPES:
+        return True
+    return False
 
 
 def build_field_specs() -> list[FieldSpec]:
@@ -276,7 +291,8 @@ def build_field_specs() -> list[FieldSpec]:
     # Stage 4: Utilities, Parking & Description
     specs += [
         FieldSpec("parking", "Parking", "Utilities, Parking & Description", True, True, ALL_PROPERTY_TYPES, "enum", ["None", "1", "2", "3+"], normalize_enum(["None", "1", "2", "3+"])),
-        FieldSpec("power_backup", "Power Backup", "Utilities, Parking & Description", True, True, ALL_PROPERTY_TYPES, "enum", ["None", "Partial", "Full"], normalize_enum(["None", "Partial", "Full"])),
+        FieldSpec("power_backup", "Power Backup", "Utilities, Parking & Description", True, True, RESIDENTIAL_TYPES, "enum", ["None", "Partial", "Full"], normalize_enum(["None", "Partial", "Full"])),
+        FieldSpec("power_backup", "Power Backup", "Utilities, Parking & Description", True, True, COMMERCIAL_TYPES, "enum", ["Available", "Not Available"], (lambda v: {"yes":"Available","true":"Available","available":"Available","no":"Not Available","false":"Not Available","not available":"Not Available"}.get(str(v).strip().lower(), normalize_enum(["Available","Not Available"])(v)) if v is not None else None)),
         FieldSpec("water_supply", "Water Supply", "Utilities, Parking & Description", True, True, RESIDENTIAL_TYPES, "enum", ["Municipal", "Borewell", "Both"], normalize_enum(["Municipal", "Borewell", "Both"])),
         FieldSpec("gas_pipeline", "Gas Pipeline", "Utilities, Parking & Description", True, True, RESIDENTIAL_TYPES, "bool", [], normalize_bool),
         FieldSpec("description", "Property Description", "Utilities, Parking & Description", False, True, ALL_PROPERTY_TYPES, "text", [], normalize_text, "Optional; can be drafted by LLM, max ~500 chars"),
@@ -300,7 +316,7 @@ def build_field_specs() -> list[FieldSpec]:
     specs += [
         FieldSpec("expected_price", "Expected Price (INR)", "Pricing & Fee Consent", True, True, ALL_PROPERTY_TYPES, "price", [], normalize_indian_price),
         FieldSpec("maintenance_charges", "Maintenance Charges (INR/month)", "Pricing & Fee Consent", False, True, ALL_PROPERTY_TYPES, "price", [], normalize_indian_price),
-        FieldSpec("tax_inclusion", "Tax Inclusion", "Pricing & Fee Consent", True, True, ALL_PROPERTY_TYPES, "enum", ["Including taxes", "Excluding taxes"], normalize_enum(["Including taxes", "Excluding taxes"])),
+        FieldSpec("tax_inclusive", "Tax Inclusive", "Pricing & Fee Consent", True, True, ALL_PROPERTY_TYPES, "enum", ["Including taxes", "Excluding taxes"], normalize_enum(["Including taxes", "Excluding taxes"])),
         FieldSpec("fee_consent", "Platform Fee Consent", "Pricing & Fee Consent", True, False, ALL_PROPERTY_TYPES, "bool", [], normalize_bool, "Must be explicit YES in AWAITING_FEE_CONSENT"),
         FieldSpec("tc_consent", "Terms & Conditions Consent", "Pricing & Fee Consent", True, False, ALL_PROPERTY_TYPES, "bool", [], normalize_bool, "Must be explicit YES in AWAITING_FEE_CONSENT"),
     ]

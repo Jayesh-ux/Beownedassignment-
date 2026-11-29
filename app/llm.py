@@ -40,9 +40,16 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
         out["pincode"] = m.group(1)
 
     # unit / flat / office number
-    m = re.search(r"\b(?:unit|flat|office|apt|apartment)\s*(?:no\.?|number|#|:-)?\s*([A-Za-z0-9][A-Za-z0-9\-\/]*)", t, re.I)
-    if m:
-        out["unit_number"] = m.group(1).strip()
+    m = re.search(r"\b(?:unit|office|shop)\s*(?:no\.?|number|#|:|-)?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{0,20})", t, re.I)
+    if not m:
+        m = re.search(r"\b(?:flat|apt|apartment)\s*(?:no\.?|number|#|:|-)\s*([A-Za-z0-9][A-Za-z0-9\-\/]{0,20})", t, re.I)
+    if not m:
+        m = re.search(r"\b(\d{6})\s+([A-Za-z]{0,3}[-/]?\d[\w\-\/]{0,20})\b", t)
+        if m:
+            out["unit_number"] = m.group(2).strip()
+    if m and "unit_number" not in out:
+        # when first/second branch matched
+        out["unit_number"] = m.group(1).strip() if m.lastindex == 1 else m.group(m.lastindex).strip()
 
     # areas
     m = re.search(r"carpet\s*(?:area)?\s*[:=-]?\s*(\d+(?:\.\d+)?)", low)
@@ -53,14 +60,17 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
         out["built_up_area"] = float(m.group(1))
 
     # floor
-    m = re.search(r"floor\s*[:=-]?\s*(\d+)\s*(?:/|out of|of)\s*(\d+)", low)
+    m = re.search(r"floor\s*[:=-]?\s*(\d+)\s*(?:/|out of|of|total)\s*(\d+)", low)
     if m:
         out["floor_number"] = int(m.group(1))
         out["total_floors"] = int(m.group(2))
     else:
-        m = re.search(r"\b(\d+)(?:st|nd|rd|th)?\s*floor\b", low)
-        if m:
+        m = re.search(r"\b(\d{1,3})(?:st|nd|rd|th)?\s*floor\b", low)
+        if m and int(m.group(1)) < 200:
             out["floor_number"] = int(m.group(1))
+        m2 = re.search(r"\btotal\s*(?:floors?)?\s*[:=-]?\s*(\d{1,3})\b", low)
+        if m2:
+            out["total_floors"] = int(m2.group(1))
 
     # price
     m = re.search(r"(?:price|rs|₹|inr)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs|k)?", low)
@@ -95,16 +105,48 @@ def _deterministic_extract(text: str, property_type: Optional[str]) -> dict[str,
         if len(parts) >= 3:
             out.setdefault("society", " ".join(parts[2:]).title())
     else:
-        m2 = re.search(r"\bin\s+([a-zA-Z ]{2,30})\b", t)
-        if m2 and "city" not in out:
-            candidate = m2.group(1).strip()
-            if len(candidate.split()) <= 3:
-                out["city"] = candidate.title()
+        # pattern: <property type> <city> <locality> <society> <pincode>
+        m2 = re.search(r"\b(?:Apartment/Flat|Villa|Bungalow|Farm House|Row House|Shop|Office|Commercial|Residential)\s+([A-Za-z][A-Za-z ]{2,60}?)\s+\b(\d{6})\b", t, re.I)
+        if m2:
+            place = m2.group(1).strip()
+            parts = [p for p in place.split() if p.lower() not in {"my", "a", "an", "the"}]
+            if parts:
+                out.setdefault("city", parts[0].title())
+            if len(parts) >= 2:
+                out.setdefault("locality", parts[1].title())
+            if len(parts) >= 3:
+                out.setdefault("society", " ".join(parts[2:]).title())
+        else:
+            m3 = re.search(r"\bin\s+([a-zA-Z ]{2,30})\b", t)
+            if m3 and "city" not in out:
+                candidate = m3.group(1).strip()
+                if len(candidate.split()) <= 3:
+                    out["city"] = candidate.title()
+
+    # workstations (commercial)
+    m = re.search(r"\bworkstations?\s*[:=-]?\s*(\d+)", low)
+    if m:
+        out["workstations"] = int(m.group(1))
+
+    # power backup
+    if "power backup" in low:
+        if "not available" in low or "no power backup" in low:
+            out["power_backup"] = "Not Available"
+        elif "available" in low:
+            out["power_backup"] = "Available"
+        elif "full" in low:
+            out["power_backup"] = "Full"
+        elif "partial" in low:
+            out["power_backup"] = "Partial"
+        elif "none" in low:
+            out["power_backup"] = "None"
 
     # tax inclusion
     if "including tax" in low or "tax included" in low:
+        out["tax_inclusive"] = "Including taxes"
         out["tax_inclusion"] = "Including taxes"
     elif "excluding tax" in low or "tax excluded" in low:
+        out["tax_inclusive"] = "Excluding taxes"
         out["tax_inclusion"] = "Excluding taxes"
 
     return out

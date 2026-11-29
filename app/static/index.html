@@ -120,8 +120,8 @@
   </div>
 
 <script>
-let activeDraftId = null; let activePropId = null; let selectedDraftId = null;
-function showTab(name){ for(const t of ['seller','voice','admin']){ document.getElementById('panel-'+t).classList.toggle('hidden', t!==name); document.getElementById('tab-'+t).classList.toggle('tab-active', t===name);} if(name==='admin') loadLeads(); }
+let activeDraftId = null; let activePropId = null; let selectedDraftId = null; let currentTab='seller';
+function showTab(name){ currentTab=name; for(const t of ['seller','voice','admin']){ document.getElementById('panel-'+t).classList.toggle('hidden', t!==name); document.getElementById('tab-'+t).classList.toggle('tab-active', t===name);} if(name==='admin') loadLeads(); }
 function appendChat(role, text){ const log=document.getElementById('chat-log'); const div=document.createElement('div'); div.className='p-3 rounded-lg '+(role==='user'?'bg-blue-900/30 ml-8':'bg-white/5 mr-8'); div.innerHTML=`<div class="text-xs muted mb-1">${role}</div><div class="text-sm whitespace-pre-wrap"></div>`; div.querySelector('.whitespace-pre-wrap').textContent=text; log.appendChild(div); log.scrollTop=log.scrollHeight; }
 function updateDraftUI(d){ activeDraftId=d.id; activePropId=d.prop_id; document.getElementById('prop-id').textContent=d.prop_id||'Not minted yet'; document.getElementById('progress-bar').style.width=(d.completion_pct||0)+'%'; document.getElementById('progress-text').textContent=(d.completion_pct||0)+'%'; document.getElementById('stage-text').textContent=`${d.stage} / ${d.status}${d.sub_state ? ' ('+d.sub_state+')' : ''}`; document.getElementById('flags-text').textContent=[...(d.admin_flags||[]), ...(d.validation_errors||[])].join(' | ')||'-'; document.getElementById('extracted-fields').textContent=JSON.stringify(d.data||{}, null, 2); }
 function renderSummary(summary, links){ if(!summary) return; document.getElementById('summary-score').textContent = `Completion: ${summary.completion_pct}% (${summary.missing_count||0} missing)`; const missing = (summary.missing_items||[]).map(m=>m.label).join(', '); document.getElementById('summary-missing').textContent = 'Missing: ' + (missing || 'None'); const a=document.getElementById('summary-upload'); if(links && links.upload_url){ a.href=links.upload_url; a.textContent='1-click 5-min secure upload/resume link'; a.classList.remove('pointer-events-none'); } else { a.href='#'; a.textContent='Upload link available after PROP-ID is minted'; }
@@ -140,6 +140,15 @@ function stopVoiceSim(){ document.getElementById('voice-log').textContent += '\n
 function fillBolnaSample(){ document.getElementById('voice-transcript').value='Bolna transcript: I want to sell my 2BHK in Pune, ABC Heights, A-101, 411045. I am the owner. Carpet 980, built up 1100, floor 3 of 10, furnished, price 1.02 Cr including taxes.'; }
 async function sendVoiceTranscript(){ const t=document.getElementById('voice-transcript').value.trim(); if(!t) return; await sendChat(t,'voice'); document.getElementById('voice-log').textContent += '\nTranscript sent to pipeline.'; }
 function seedDemo(){ alert('Run: .venv/bin/python scripts/seed_mock_data.py (or python scripts/seed_mock_data.py). Seed creates PROP-000001/2/3 for duplicate detection demo.'); }
+async function pollLive(){
+  try{
+    if(currentTab==='admin'){ await loadLeads(); if(selectedDraftId) await selectDraft(selectedDraftId); }
+    if(currentTab==='seller' && activeDraftId){ const res=await fetch('/api/admin/leads/'+activeDraftId); if(res.ok){ const data=await res.json(); if(data.draft){ updateDraftUI(data.draft); renderSummary(buildSummaryFromDraft(data.draft), buildLinksFromDraft(data.draft)); } } }
+  }catch(e){}
+}
+function buildSummaryFromDraft(d){ const data=d.data||{}; return {completion_pct:d.completion_pct||0, missing_count:(d.missing_count||0), missing_items:[]}; }
+function buildLinksFromDraft(d){ return d.resume_links || null; }
+setInterval(pollLive, 3000);
 </script>
 </body>
 </html>
