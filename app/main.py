@@ -59,7 +59,13 @@ async def index() -> Any:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     settings = get_settings()
-    return {"ok": True, "env": settings.app_env, "llm_provider": settings.llm_provider}
+    first_allowed = (settings.allowed_test_numbers or "").split(",")[0].strip()
+    return {
+        "ok": True,
+        "env": settings.app_env,
+        "llm_provider": settings.llm_provider,
+        "default_dial_number": first_allowed,
+    }
 
 
 _WAAKG_HEALTH_CACHE: dict[str, Any] = {"ts": 0.0, "value": None}

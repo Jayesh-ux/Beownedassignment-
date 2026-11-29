@@ -88,6 +88,10 @@
               </div>
               <span class="text-[11px] px-2.5 py-1 rounded-full bg-teal-950/60 border border-teal-700/40 text-teal-300 font-semibold whitespace-nowrap">Just Speak &amp; List</span>
             </div>
+            <div class="mb-3">
+              <label for="dial-number" class="metric-label block mb-1">Call &amp; List Number</label>
+              <input id="dial-number" class="input-dark w-full rounded-xl px-3 py-2.5 text-sm" placeholder="+917821816193" value="+917821816193" />
+            </div>
             <div class="grid sm:grid-cols-2 gap-3">
               <button onclick="dialBolna()" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
                 <div class="font-semibold text-slate-100">Call &amp; List</div><div class="text-xs text-slate-400 mt-1">Live call with Ananya via Bolna</div>
@@ -154,7 +158,11 @@
             </div>
             <button onclick="openChatDrawer()" class="btn btn-secondary text-xs">Open Web Chatbot</button>
           </div>
-          <pre id="extracted-fields" class="text-xs bg-slate-950 text-slate-100 p-4 rounded-2xl min-h-[320px] overflow-auto border border-slate-800">{}</pre>
+          <div class="text-sm text-slate-400 mb-3">Key details are summarized in the Draft Summary card. Expand below for developer/debug view.</div>
+          <details class="rounded-2xl border border-slate-800 bg-slate-950/60">
+            <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-slate-300">Developer JSON</summary>
+            <pre id="extracted-fields" class="text-xs text-slate-100 p-4 pt-0 overflow-auto">{}</pre>
+          </details>
         </div>
       </div>
     </section>
@@ -227,7 +235,7 @@
   </div>
 
   <!-- Floating Web Chatbot -->
-  <div id="chat-drawer" class="fixed bottom-24 right-4 md:right-6 w-[min(92vw,420px)] max-h-[72vh] hidden z-50 glass rounded-2xl border border-slate-700/70 shadow-2xl overflow-hidden">
+  <div id="chat-drawer" class="fixed inset-x-0 bottom-0 md:inset-x-auto md:bottom-24 md:right-6 md:w-[min(92vw,420px)] max-h-[85vh] md:max-h-[72vh] hidden z-50 bg-slate-950 border-t md:border border-slate-700/70 md:rounded-2xl rounded-t-2xl shadow-2xl overflow-hidden">
     <div class="flex items-center justify-between px-4 py-3 border-b border-slate-700/60 bg-slate-900/80">
       <div>
         <div class="text-sm font-bold font-display text-slate-100">Web Chatbot</div>
@@ -262,10 +270,21 @@ async function loadLeads(){ const res=await fetch('/api/admin/leads'); const dat
 async function selectDraft(id){ selectedDraftId=id; document.getElementById('selected-draft').textContent=id; const res=await fetch('/api/admin/leads/'+id); const data=await res.json(); document.getElementById('lead-detail').textContent=JSON.stringify(data, null, 2); if(data.draft) updateDraftUI(data.draft); }
 async function hitl(decision){ if(!selectedDraftId) return alert('Select a draft first'); const res=await fetch(`/api/admin/leads/${selectedDraftId}/decision`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note:'admin dashboard action'})}); const data=await res.json(); await selectDraft(selectedDraftId); await loadLeads(); alert('HITL: '+JSON.stringify(data.draft?.human_review_status||data)); }
 async function dupAction(action){ const matchId=document.getElementById('match-id').value.trim(); if(!matchId) return alert('Enter match ID from detail panel'); const res=await fetch(`/api/admin/duplicates/${matchId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}); const data=await res.json(); if(selectedDraftId) await selectDraft(selectedDraftId); await loadLeads(); alert('Duplicate action: '+JSON.stringify(data)); }
-function simulateWhatsApp(){ sendChat('Simulated WA-AKG: I want to sell my 2BHK Apartment/Flat in Pune Baner ABC Heights 411045 unit A-101, I am owner', 'whatsapp'); }
-function simulateSMS(){ sendChat('Simulated SMS: carpet 1000 builtup 1100 floor 3/10 furnished 75 lakh including taxes', 'sms'); }
-function simulateEmail(){ sendChat('Simulated Email: availability next month, facing East, parking 1, power backup Partial, water Municipal, gas pipeline yes', 'email'); }
-async function dialBolna(){ appendChat('system','Dial via Bolna requested (prototype). Configure BOLNA_API_KEY + BOLNA_AGENT_ID in .env.'); try{ const res=await fetch('/api/bolna/dial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:'+911234567890',draft_id:activeDraftId})}); const data=await res.json(); appendChat('system','Bolna dial response: '+JSON.stringify(data)); }catch(e){ appendChat('system','Bolna dial failed: '+e); } }
+async function simulateWhatsApp(){ openChatDrawer(); if(!activeDraftId){ appendChat('system','Start your draft first, then I can send your Beowned draft link via WhatsApp.'); return; } appendChat('system','Sending your draft link via WhatsApp...'); try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller',channel:'web',text:'Please send this on WhatsApp',draft_id:activeDraftId,prop_id:activePropId})}); const d=await r.json(); if(d.handoff_result?.ok) appendChat('system','Draft link sent via WhatsApp.'); else appendChat('system','WhatsApp handoff requested. Check channel status or try again.'); if(d.draft) updateDraftUI(d.draft); renderSummary(d.draft_summary,d.resume_links); }catch(e){ appendChat('system','Could not send WhatsApp draft link right now.'); } }
+async function simulateSMS(){ openChatDrawer(); if(!activeDraftId){ appendChat('system','Start your draft first, then I can send your Beowned draft link via SMS.'); return; } appendChat('system','Sending your draft link via SMS...'); try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller',channel:'web',text:'Please send this on SMS',draft_id:activeDraftId,prop_id:activePropId})}); const d=await r.json(); if(d.handoff_result?.ok) appendChat('system','Draft link sent via SMS.'); else appendChat('system','SMS handoff requested. Check channel status or try again.'); if(d.draft) updateDraftUI(d.draft); renderSummary(d.draft_summary,d.resume_links); }catch(e){ appendChat('system','Could not send SMS draft link right now.'); } }
+function simulateEmail(){ openChatDrawer(); appendChat('system','To send your draft by email, share your email address in chat.'); }
+async function dialBolna(){
+  const numEl = document.getElementById('dial-number');
+  const to = (numEl?.value || '').trim() || '+917821816193';
+  appendChat('system', `Calling ${to} with Ananya...`);
+  try{
+    const res = await fetch('/api/bolna/dial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to, draft_id:activeDraftId})});
+    const data = await res.json();
+    const ok = data?.result?.ok ?? data?.ok;
+    if (ok) appendChat('system', `Call request sent to ${to}. If Bolna is configured, Ananya will call this number shortly.`);
+    else appendChat('system', `Could not place call to ${to}. Please verify Bolna configuration and allowed number.`);
+  }catch(e){ appendChat('system', `Call request failed for ${to}. Please try again.`); }
+}
 function startVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim started (browser WS/WebRTC placeholder).'; }
 function stopVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim stopped.'; }
 function fillBolnaSample(){ document.getElementById('voice-transcript').value='Bolna transcript: I want to sell my 2BHK in Pune, ABC Heights, A-101, 411045. I am the owner. Carpet 980, built up 1100, floor 3 of 10, furnished, price 1.02 Cr including taxes.'; }
@@ -308,6 +327,8 @@ async function pollLive(){
 }
 function buildSummaryFromDraft(d){ const data=d.data||{}; return {completion_pct:d.completion_pct||0, missing_count:(d.missing_count||0), missing_items:[]}; }
 function buildLinksFromDraft(d){ return d.resume_links || null; }
+async function loadDefaultDialNumber(){ try{ const r=await fetch('/api/health'); const d=await r.json(); if(d.default_dial_number){ const el=document.getElementById('dial-number'); if(el) el.value=d.default_dial_number; } }catch(e){} }
+loadDefaultDialNumber();
 loadChannelStatus();
 setInterval(pollLive, 3000);
 setInterval(loadChannelStatus, 15000);
