@@ -93,21 +93,60 @@ def _resume_links(prop_id: str | None) -> dict[str, str | None]:
 def _draft_summary_text(draft: dict, channel: str = "whatsapp") -> str:
     summary = build_completion_summary(draft)
     links = _resume_links(draft.get("prop_id"))
-    missing = summary["missing_items"]
-    missing_labels = [m["label"] for m in missing[:8]]
-    missing_txt = ", ".join(missing_labels) if missing_labels else "None"
+    prop = draft.get("prop_id") or "Draft"
+    pct = summary.get("completion_pct", 0)
+    status = str(summary.get("status") or draft.get("status") or "in_progress").replace("_", " ").title()
+    stage = str(summary.get("stage") or "Onboarding").strip()
+    missing = summary.get("missing_items") or []
+    missing_labels = [m.get("label") for m in missing if m.get("label")]
+    link = links.get("draft_url") or links.get("upload_url") or ""
+
     if channel == "sms":
-        text = f"Beowned listing {draft.get('prop_id') or 'draft'}: {summary['completion_pct']}% complete. Missing: {missing_txt}. Upload/resume: {links['upload_url']}"
+        tail = f" Continue: {link}" if link else ""
+        base = f"Beowned {prop}: {pct}% complete. "
+        budget = 320 - len(base) - len(tail)
+        if budget < 15:
+            missing_txt = "Complete your draft."
+        elif missing_labels:
+            picked: list[str] = []
+            for label in missing_labels:
+                candidate = ", ".join(picked + [label])
+                remaining_after = len(missing_labels) - (len(picked) + 1)
+                suffix = f" +{remaining_after} more" if remaining_after > 0 else ""
+                candidate_txt = f"Missing: {candidate}{suffix}. "
+                if len(candidate_txt) <= budget:
+                    picked.append(label)
+                else:
+                    break
+            if picked:
+                remaining = len(missing_labels) - len(picked)
+                missing_txt = "Missing: " + ", ".join(picked)
+                if remaining > 0:
+                    missing_txt += f" +{remaining} more"
+                missing_txt += ". "
+            else:
+                missing_txt = f"Missing {len(missing_labels)} details. "
+        else:
+            missing_txt = "All key details received. "
+        # Ensure full link is preserved: shrink missing text if needed.
+        text = f"{base}{missing_txt}{tail}".strip()
+        if len(text) > 320 and tail:
+            allowed_missing = max(0, 320 - len(base) - len(tail))
+            missing_txt = (missing_txt[: max(0, allowed_missing - 1)].rstrip() + "…") if allowed_missing > 0 else ""
+            text = f"{base}{missing_txt}{tail}".strip()
         return text[:320]
+
+    missing_txt = ", ".join(missing_labels[:8]) if missing_labels else "None - all key details received"
+    if len(missing_labels) > 8:
+        missing_txt += f" (+{len(missing_labels) - 8} more)"
     lines = [
-        f"Beowned Draft Summary ({draft.get('prop_id') or 'Draft pending PROP-ID'})",
-        f"Completion Score: {summary['completion_pct']}%",
-        f"Stage: {summary['stage']} | Status: {summary['status']}",
-        f"Missing items: {missing_txt}",
-        f"Draft view: {links['draft_url']}",
-        f"5-min secure upload/resume link: {links['upload_url']}",
-        "Please complete missing details to move your listing forward.",
+        f"Beowned Property Draft ({prop})",
+        f"Completion: {pct}% | Stage: {stage} | Status: {status}",
+        f"Missing details: {missing_txt}",
     ]
+    if link:
+        lines.append(f"Continue your draft (secure link): {link}")
+    lines.append("Reply on this channel if you need help completing your listing.")
     return "\n".join(lines)
 
 
@@ -193,7 +232,8 @@ async def _dispatch_handoff(db: AsyncSession, draft: ListingDraft, channel: str,
         elif channel == "sms":
             result = await SMSAdapter().send(OutgoingResponse(text=_draft_summary_text(draft_dict, channel="sms"), channel="sms", to=to, metadata=payload))
         elif channel == "email":
-            result = await EmailAdapter().send(OutgoingResponse(text=text, channel="email", to=to, metadata={"subject":"Beowned Draft Summary & 5-min Completion Link", **payload}))
+            prop = (draft_dict.get("prop_id") or "draft")
+            result = await EmailAdapter().send(OutgoingResponse(text=text, channel="email", to=to, metadata={"subject": f"Beowned: Complete your property draft ({prop})", **payload}))
         else:
             result = {"ok": True, "channel": "web", "message": "Web in-app notification/link ready", "links": links}
     except Exception as e:  # noqa: BLE001
