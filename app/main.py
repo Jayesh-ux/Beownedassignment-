@@ -766,36 +766,98 @@ async def draft_view(prop_id: str, token: str = "", db: AsyncSession = Depends(g
         try:
             verify_upload_token(token, prop_id=prop_id)
         except ValueError as e:
-            return HTMLResponse(f"<html><body style='font-family:sans-serif;padding:2rem'><h2>Draft link invalid/expired</h2><p>{e}</p></body></html>", status_code=400)
+            return HTMLResponse(f"<html><body style='font-family:sans-serif;padding:2rem'><h2>Draft link invalid/expired</h2><p>{e}</p><p>Please request a new 5-minute secure link from WhatsApp/SMS/Email.</p></body></html>", status_code=400)
     res = await db.execute(select(ListingDraft).where(ListingDraft.prop_id == prop_id))
     draft = res.scalar_one_or_none()
     if not draft:
         raise HTTPException(status_code=404, detail="draft_not_found")
     docs = (await db.execute(select(DocumentRecord).where(DocumentRecord.draft_id == draft.id).order_by(DocumentRecord.created_at.desc()))).scalars().all()
-    imgs = []
-    doc_items = []
-    for d in docs:
-        badge = d.status or 'uploaded'
-        doc_items.append(f"<li class='text-sm flex items-center gap-2'><span class='font-mono'>{d.doc_type}</span><span>{d.file_name}</span><span class='px-2 py-0.5 rounded bg-emerald-700/30 text-emerald-300 text-xs'>{badge}</span></li>")
-        if (d.content_type or '').startswith('image/'):
-            imgs.append(f"<div class='border border-white/10 rounded p-2'><div class='text-xs text-slate-400'>{d.doc_type} - {d.file_name} <span class='text-emerald-300'>[{badge}]</span></div><img src='/api/files/{d.id}' class='mt-2 max-h-48 rounded'/></div>")
-    data_rows = "".join([f"<tr><td class='p-2 border-b border-white/10 font-mono text-xs'>{k}</td><td class='p-2 border-b border-white/10 text-sm'>{v}</td></tr>" for k,v in (draft.data or {}).items() if k != 'uploaded_media'])
-    steps = ['Draft', 'Pending Review', 'Approved']
-    cur = 'Draft'
-    if draft.status in {'pending_human_review','duplicate_review','needs_info'}: cur='Pending Review'
-    if draft.status == 'approved': cur='Approved'
-    tracker = "".join([f"<div class='px-3 py-2 rounded-lg {'bg-blue-600' if s==cur else 'bg-white/10'}'>{s}</div>" for s in steps])
-    summary = build_completion_summary(_draft_to_dict(draft))
-    missing = ', '.join([m['label'] for m in summary.get('missing_items',[])]) or 'None'
+    draft_dict = _draft_to_dict(draft)
+    summary = build_completion_summary(draft_dict)
+    data = draft_dict.get("data", {})
+    missing = summary.get("missing_items", [])
+    missing_labels = ", ".join([m["label"] for m in missing]) or "None"
+
+    hero = next((f"/api/files/{d.id}" for d in docs if (d.content_type or '').startswith('image/')), "")
+    hero_html = f"<img src='{hero}' class='w-full h-56 object-cover rounded-xl'/>" if hero else "<div class='w-full h-56 rounded-xl bg-slate-800 flex items-center justify-center text-slate-400'>No hero photo yet</div>"
+    price = data.get('expected_price')
+    price_txt = f"₹ {price:,.0f}" if isinstance(price,(int,float)) else (f"₹ {price}" if price else "₹ —")
+    name = data.get('society') or data.get('project_name') or data.get('locality') or 'Property Draft'
+    loc = ", ".join([str(x) for x in [data.get('locality'), data.get('city')] if x])
+    bhk = data.get('bhk')
+    bhk_txt = f"{bhk} BHK" if bhk else (data.get('property_type') or '—')
+    carpet = data.get('carpet_area')
+    sqft = f"{carpet} sqft" if carpet else "— sqft"
+    status_txt = 'Pending Review' if draft.status in {'pending_human_review','duplicate_review'} else ('Approved' if draft.status=='approved' else 'Draft')
+    pct = int(draft.completion_pct or 0)
+
+    # inline edit inputs for missing fields
+    missing_inputs = ""
+    if not data.get('map_pin'):
+        missing_inputs += "<label class='block text-sm'>Map Pin<input name='map_pin' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2' placeholder='lat,lng or map URL'></label>"
+    if not data.get('amenities'):
+        missing_inputs += "<label class='block text-sm'>16 Amenities (comma-separated)<input name='amenities' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2' placeholder='Lift, Security, Parking...'></label>"
+    for m in missing:
+        if m['name'] in {'map_pin','amenities','fee_consent','tc_consent','photos','video'} or m['name'] in LEGAL_DOC_TYPES:
+            continue
+        missing_inputs += f"<label class='block text-sm'>{m['label']}<input name='field__{m['name']}' value='{str(data.get(m['name'],'') or '')}' class='mt-1 w-full bg-black/30 border border-white/10 rounded p-2'></label>"
+    if not data.get('fee_consent') or not data.get('tc_consent'):
+        missing_inputs += """<div class='p-3 rounded border border-yellow-500/30 bg-yellow-500/10 text-sm'><div class='font-medium'>Written Fee & T&C Consent</div>
+        <label class='block mt-2'><input type='checkbox' name='fee_consent' value='yes'> I agree to Platform Fee ₹17,900</label>
+        <label class='block mt-1'><input type='checkbox' name='tc_consent' value='yes'> I agree to Legal & Documentation ₹27,900 and Terms & Conditions</label></div>"""
+    legal_inputs = "".join([f"<label class='block text-sm'>{doc.replace('_',' ').title()} {'✅' if data.get(doc) else ''}<input type='file' name='doc__{doc}' class='mt-1 w-full'></label>" for doc in LEGAL_DOC_TYPES])
+    img_items = "".join([f"<div class='border border-white/10 rounded p-2'><div class='text-xs text-slate-400'>{d.doc_type} - {d.file_name} <span class='text-emerald-300'>[{d.status}]</span></div>{'<img src=\'/api/files/'+d.id+'\' class=\'mt-2 max-h-40 rounded\'/>' if (d.content_type or '').startswith('image/') else ''}</div>" for d in docs])
+    data_rows = "".join([f"<tr><td class='p-2 border-b border-white/10 font-mono text-xs'>{k}</td><td class='p-2 border-b border-white/10 text-sm'>{v}</td></tr>" for k,v in data.items() if k!='uploaded_media'])
+
     return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>Draft {prop_id}</title><script src='https://cdn.tailwindcss.com'></script></head>
-<body class='bg-slate-950 text-slate-100 min-h-screen'><div class='max-w-6xl mx-auto p-6 space-y-4'>
-  <div class='flex items-center justify-between gap-4'><div><h1 class='text-2xl font-semibold'>Listing Tracker {prop_id}</h1><p class='text-slate-400'>{draft.stage} / {draft.status} / {draft.completion_pct}%</p></div>
-  <a class='px-4 py-2 rounded bg-blue-600' href='/upload/{token}'>5-min Completion Link</a></div>
-  <div class='flex gap-2 flex-wrap'>{tracker}</div>
-  <div class='bg-white/5 border border-white/10 rounded-xl p-4'><div class='font-medium'>Completion Score: {summary.get('completion_pct',0)}%</div><div class='text-sm text-slate-400 mt-1'>Missing: {missing}</div></div>
-  <div class='grid md:grid-cols-2 gap-4'>
-    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Gathered Fields</h2><div class='overflow-auto'><table class='w-full'>{data_rows or '<tr><td class="p-2 text-slate-400">No data yet</td></tr>'}</table></div></div>
-    <div class='bg-white/5 border border-white/10 rounded-xl p-4'><h2 class='font-medium mb-2'>Uploaded Docs/Media + Verification</h2><ul class='list-disc pl-5 space-y-1'>{''.join(doc_items) or '<li class="text-slate-400">No uploads yet</li>'}</ul><div class='grid grid-cols-2 gap-2 mt-4'>{''.join(imgs) or '<div class="text-slate-400 text-sm">No image previews yet</div>'}</div></div>
+<title>Beowned Draft {prop_id}</title><script src='https://cdn.tailwindcss.com'></script></head>
+<body class='bg-slate-100 text-slate-900 min-h-screen'><div class='max-w-5xl mx-auto p-4 md:p-6 space-y-4'>
+  <div class='text-sm text-slate-500'>Drafts in progress</div>
+  <div class='bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden'>
+    {hero_html}
+    <div class='p-5 space-y-3'>
+      <div class='flex items-start justify-between gap-3'>
+        <div><div class='text-2xl font-semibold'>{name}</div><div class='text-xl text-slate-700'>{price_txt}</div></div>
+        <button onclick="document.getElementById('editor').scrollIntoView({{behavior:'smooth'}})" class='px-3 py-2 rounded-lg border border-slate-300'>Edit ✎</button>
+      </div>
+      <div class='text-sm text-slate-500 font-mono'>PROP ID: {prop_id}</div>
+      <div class='text-sm text-slate-600'>{loc or '—'} · {bhk_txt} · {sqft}</div>
+      <div class='flex items-center gap-2'><span class='text-sm text-slate-500'>Status:</span><span class='px-2 py-1 rounded bg-amber-100 text-amber-800 text-sm'>{status_txt}</span></div>
+      <div><div class='flex justify-between text-sm'><span>Listing completion {pct}%</span><button onclick="document.getElementById('editor').scrollIntoView({{behavior:'smooth'}})" class='text-blue-600 font-medium'>Complete &gt;</button></div>
+      <div class='w-full bg-slate-200 rounded-full h-2 mt-2'><div class='bg-amber-400 h-2 rounded-full' style='width:{pct}%'></div></div></div>
+      <div class='bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-600'>Complete your listing to submit it for review</div>
+    </div>
   </div>
-</div></body></html>""")
+
+  <div id='editor' class='bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4'>
+    <h2 class='text-lg font-semibold'>Edit / Complete Draft</h2>
+    <div class='text-sm text-slate-500'>Secure 5-minute deep link token protected when opened from WhatsApp/SMS/Email. Missing: {missing_labels}</div>
+    <form id='completeForm' class='space-y-3' enctype='multipart/form-data'>
+      {missing_inputs}
+      <div class='grid md:grid-cols-2 gap-3'>
+        <label class='block text-sm'>Room-tagged Photos (≤5MB each)<input type='file' name='photos' multiple accept='image/*' class='mt-1 w-full'><input name='room_tag' class='mt-2 w-full bg-slate-50 border border-slate-300 rounded p-2' placeholder='Room tag (Hero/Living/Bedroom/Kitchen/Bathroom/Floor Plan)'></label>
+        <label class='block text-sm'>Walkthrough Video (≤30MB)<input type='file' name='video' accept='video/*' class='mt-1 w-full'></label>
+      </div>
+      <div class='grid md:grid-cols-2 gap-3'><div class='md:col-span-2 font-medium'>5 Legal Documents (≤5MB)</div>{legal_inputs}</div>
+      <button class='px-4 py-2 rounded bg-blue-600 text-white'>Save & Submit for Review</button>
+    </form>
+    <pre id='out' class='text-xs bg-slate-900 text-slate-100 p-3 rounded'></pre>
+  </div>
+
+  <div class='bg-white rounded-2xl shadow-sm border border-slate-200 p-5'>
+    <h2 class='font-medium mb-2'>Gathered Fields</h2>
+    <div class='overflow-auto'><table class='w-full'>{data_rows or '<tr><td class="p-2 text-slate-400">No data yet</td></tr>'}</table></div>
+  </div>
+  <div class='bg-white rounded-2xl shadow-sm border border-slate-200 p-5'>
+    <h2 class='font-medium mb-2'>Uploaded Docs/Media & Verification</h2>
+    <div class='grid md:grid-cols-2 gap-2'>{img_items or '<div class="text-slate-400 text-sm">No uploads yet</div>'}</div>
+  </div>
+</div>
+<script>
+document.getElementById('completeForm').addEventListener('submit', async (e)=>{{
+  e.preventDefault(); const fd=new FormData(e.target);
+  const res=await fetch('/upload/{token}/complete', {{method:'POST', body:fd}});
+  const data=await res.json(); document.getElementById('out').textContent=JSON.stringify(data,null,2);
+  if(data.ok) setTimeout(()=>location.reload(), 700);
+}});
+</script></body></html>""")
