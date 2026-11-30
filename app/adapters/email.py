@@ -17,32 +17,8 @@ class EmailAdapter(ChannelAdapter):
         to = (response.to or "").strip()
         if not to:
             return {"ok": False, "error": "missing_to"}
-        # allowlist for safety in demo
-        if settings.demo_mode and settings.allowed_test_numbers_list:
-            # email allowlist: allow configured email or any in ALLOWED_TEST_NUMBERS? We'll allow EMAIL_ADDRESS and explicit email in to
-            allowed_emails = {settings.email_address.lower()} if settings.email_address else set()
-            if to.lower() not in allowed_emails:
-                return {"ok": False, "skipped": True, "reason": "email_not_allowed_in_demo"}
-        if not settings.smtp_host or not settings.email_address or not settings.email_app_password:
-            return {"ok": True, "mock": True, "channel": self.channel_name, "to": to, "subject": "Beowned Onboarding", "text": response.text}
-
-        subject = str((response.metadata or {}).get("subject") or "Beowned Draft Summary & 5-min Completion Link")
-        msg = EmailMessage()
-        msg["From"] = settings.email_address
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.set_content(response.text)
-
-        def _send():
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as s:
-                s.starttls()
-                s.login(settings.email_address, settings.email_app_password)
-                s.send_message(msg)
-        try:
-            await asyncio.to_thread(_send)
-            return {"ok": True, "channel": self.channel_name, "to": to, "subject": subject}
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": str(e)}
+        # Outbound email disabled to avoid spamming; keep as mock/skip.
+        return {"ok": True, "mock": True, "skipped": True, "reason": "email_outbound_disabled", "channel": self.channel_name, "to": to, "subject": str((response.metadata or {}).get("subject") or "Beowned Draft Summary & 5-min Completion Link")}
 
     async def receive(self, payload: dict[str, Any]) -> IncomingEvent:
         sender = str(payload.get("from") or payload.get("sender") or "unknown")

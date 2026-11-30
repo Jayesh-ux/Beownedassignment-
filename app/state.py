@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import random
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -20,8 +21,9 @@ FEE_PLATFORM = 17900
 FEE_LEGAL = 27900
 
 INTEREST_PROMPT = (
-    "Welcome to Beowned! Are you interested in selling/listing your property on beowned.com? "
-    "Please reply YES to continue, or NO if you're not interested."
+    "Welcome to Beowned! I can help you list your property quickly. "
+    "Please share your property type, city, locality/society, BHK/config, and whether you're the owner — "
+    "or reply NO if you're not interested."
 )
 INTEREST_DECLINE_REPLY = "Thank you for your time. If you ever want to list your property on beowned.com, I'm here to help. Have a great day!"
 
@@ -149,12 +151,80 @@ def apply_updates(draft: dict, updates: dict, source: str = "llm") -> dict:
         if source != "system" and not spec.llm_writable:
             rejected[key] = "field_not_llm_writable"
             continue
+        # preserve bhk decimals like 1.5
+        if key == "bhk":
+            try:
+                m = re.search(r"\d+(?:\.\d+)?", str(raw_value))
+                if m:
+                    fv = float(m.group(0))
+                    raw_value = int(fv) if fv.is_integer() else fv
+            except Exception:
+                pass
+        # normalize tax_inclusive bool/variants
+        if key == "tax_inclusive":
+            if isinstance(raw_value, bool):
+                raw_value = "Including taxes" if raw_value else "Excluding taxes"
+            else:
+                rv = str(raw_value or "").strip().lower()
+                if rv in {"including", "inclusive", "including taxes", "tax inclusive", "with tax", "with taxes", "gst included", "taxes included"}:
+                    raw_value = "Including taxes"
+                elif rv in {"excluding", "exclusive", "excluding taxes", "tax exclusive", "without tax", "without taxes", "gst extra", "tax extra", "taxes excluded"}:
+                    raw_value = "Excluding taxes"
+        # normalize parking
+        if key == "parking":
+            rv = str(raw_value or "").strip().lower()
+            if rv in {"none", "no", "no parking", "not available", "0"}:
+                raw_value = "None"
+            elif rv in {"covered", "stilt", "basement", "open", "available", "yes", "1", "one", "1 car", "single"}:
+                raw_value = "1"
+            elif rv in {"2", "two", "2 car", "double"}:
+                raw_value = "2"
+            elif rv in {"3", "3+", "three", "3 car", "more than 2"}:
+                raw_value = "3+"
+            else:
+                mpark = re.search(r"(\d+)", rv)
+                if mpark:
+                    npark = int(mpark.group(1))
+                    raw_value = "None" if npark == 0 else ("3+" if npark >= 3 else str(npark))
+        # normalize power_backup based on spec enum
+        if key == "power_backup":
+            rv = str(raw_value or "").strip().lower()
+            enum_vals = set(spec.enum_values or [])
+            if "Full" in enum_vals:
+                if rv in {"yes", "available", "ha", "haan", "full backup", "full"}:
+                    raw_value = "Full"
+                elif rv in {"partial", "partial backup"}:
+                    raw_value = "Partial"
+                elif rv in {"no", "none", "nahi", "nah", "not available", "no power backup"}:
+                    raw_value = "None"
+            elif "Available" in enum_vals:
+                if rv in {"yes", "available", "ha", "haan", "full", "partial", "full backup", "partial backup"}:
+                    raw_value = "Available"
+                elif rv in {"no", "none", "nahi", "nah", "not available", "no power backup"}:
+                    raw_value = "Not Available"
         normalized = normalize_value(spec, raw_value)
+        # preserve bhk decimal after normalization
+        if key == "bhk" and isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+            try:
+                fv = float(raw_value)
+                normalized = int(fv) if fv.is_integer() else fv
+            except Exception:
+                pass
         err = validate_field(spec, normalized)
         if err and not _is_empty(normalized):
             rejected[key] = err
             continue
         if _is_empty(normalized):
+            continue
+        if spec.field_type == "multienum" and isinstance(normalized, list):
+            existing = data.get(key) if isinstance(data.get(key), list) else []
+            merged = list(dict.fromkeys([*existing, *normalized]))
+            if merged == existing:
+                continue
+            data[key] = merged
+            applied[key] = merged
+            continue
+        if data.get(key) == normalized:
             continue
         data[key] = normalized
         applied[key] = normalized
@@ -252,7 +322,7 @@ def handle_interest_message(draft: dict, text: str, channel: str) -> dict:
     """Handle AWAITING_INTEREST sub-state. Only explicit YES proceeds; NO declines politely."""
     normalized = (text or "").strip().lower()
     explicit_yes = normalized in {"yes", "y", "yeah", "yep", "sure", "interested", "i am interested", "yes interested", "haan", "ha", "ji", "ji haan"}
-    selling_intent = any(k in normalized for k in ["sell", "listing", "list my", "beowned", "property", "flat", "apartment", "bhk", "villa", "office", "shop"])
+    selling_intent = any(k in normalized for k in ["sell", "listing", "list my", "list on beowned", "sell on beowned", "want to list", "want to sell", "i have a property", "i have a flat", "i have an apartment", "bhk", "villa", "office", "shop", "flat", "apartment", "property", "house", "plot"])
     explicit_no = (
         normalized in {"no", "n", "nope", "not interested", "not now", "decline", "no thanks", "nah"}
         or "not interested" in normalized
@@ -260,18 +330,16 @@ def handle_interest_message(draft: dict, text: str, channel: str) -> dict:
         or normalized.startswith("no ")
     )
     now = utcnow().isoformat()
-    if explicit_yes or (selling_intent and not explicit_no):
-        draft["sub_state"] = None
-        draft["status"] = "collecting_details"
-        draft["interest_event"] = {"accepted": True, "at": now, "channel": channel}
-    elif explicit_no:
+    # Goal-driven: accept and start collecting unless the user explicitly declines.
+    # Basic questions are answered, but we still move into collection so we can gather info fast.
+    if explicit_no:
         draft["sub_state"] = None
         draft["status"] = "declined"
         draft["interest_event"] = {"accepted": False, "at": now, "channel": channel}
     else:
-        draft["sub_state"] = "AWAITING_INTEREST"
-        draft["status"] = "awaiting_interest"
-        draft["interest_event"] = {"accepted": None, "reason": "explicit_yes_no_required", "at": now, "channel": channel}
+        draft["sub_state"] = None
+        draft["status"] = "collecting_details"
+        draft["interest_event"] = {"accepted": True, "at": now, "channel": channel, "mode": "goal_driven"}
     return draft
 
 
@@ -330,7 +398,7 @@ def advance_draft(draft: dict, prop_seq: Optional[int] = None) -> dict:
     # PROP-ID after Stage 1 complete
     if stage_complete("Property Type & Location", draft) and not draft.get("prop_id"):
         if prop_seq is None:
-            prop_seq = int(datetime.now(timezone.utc).timestamp()) % 1_000_000
+            prop_seq = random.randint(100000, 999999)
         draft["prop_id"] = generate_prop_id(prop_seq)
 
     # Cross-field errors
@@ -398,9 +466,39 @@ def get_missing_items(draft: dict) -> list[dict]:
 
 def build_completion_summary(draft: dict) -> dict:
     missing = get_missing_items(draft)
-    pct = compute_progress(draft)
+    overall_pct = compute_progress(draft)
+    data = _normalize_data_aliases(dict(draft.get("data", {})))
+    ptype = data.get("property_type") or draft.get("property_type")
+
+    chat_missing = [m for m in missing if m.get("name") not in set(LEGAL_DOC_TYPES) and m.get("name") not in {"fee_consent", "tc_consent"}]
+    manual_remaining = [m for m in missing if m.get("name") in set(LEGAL_DOC_TYPES) or m.get("name") in {"fee_consent", "tc_consent"}]
+
+    # chat_pct: required non-manual fields
+    chat_required = []
+    for stage in get_applicable_stages(draft):
+        for spec in get_stage_fields(stage, ptype):
+            if not spec.required:
+                continue
+            if stage == "Media & Legal Docs" and spec.name not in LEGAL_DOC_TYPES:
+                continue
+            if spec.name in set(LEGAL_DOC_TYPES) or spec.name in {"fee_consent", "tc_consent"}:
+                continue
+            chat_required.append(spec)
+    # dedupe
+    seen=set(); chat_req=[]
+    for s in chat_required:
+        if s.name in seen: continue
+        seen.add(s.name); chat_req.append(s)
+    chat_done = sum(1 for s in chat_req if not _is_empty(data.get(s.name)))
+    chat_pct = round((chat_done / max(len(chat_req), 1)) * 100.0, 2) if chat_req else 100.0
+
     return {
-        "completion_pct": pct,
+        "chat_pct": chat_pct,
+        "overall_pct": overall_pct,
+        "chat_missing": chat_missing,
+        "manual_remaining": manual_remaining,
+        # backward compat
+        "completion_pct": overall_pct,
         "missing_count": len(missing),
         "missing_items": missing,
         "stage": draft.get("stage"),
