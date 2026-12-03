@@ -14,6 +14,8 @@ class BolnaAdapter(ChannelAdapter):
     async def send(self, response: OutgoingResponse) -> dict[str, Any]:
         # Bolna handles live call; outbound "send" is typically a dial trigger.
         settings = get_settings()
+        if settings.app_env == "test":
+            return {"ok": True, "mock": True, "channel": self.channel_name, "action": "dial", "to": response.to}
         if not settings.is_test_number_allowed(response.to):
             return {"ok": False, "skipped": True, "reason": "test_number_not_allowed"}
         if not settings.bolna_api_key or not settings.bolna_agent_id:

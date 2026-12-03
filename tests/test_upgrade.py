@@ -16,18 +16,35 @@ from app.rag import build_grounding_context, retrieve  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-async def setup_db():
-    db_path = os.path.abspath("./test_upgrade.db")
+async def setup_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("LLM_PROVIDER", "deterministic_fallback")
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("DEMO_SELLER_MODE", "false")
+    monkeypatch.delenv("DEMO_SELF_CHAT", raising=False)
+    try:
+        from app.config import get_settings
+        get_settings.cache_clear()
+    except Exception:
+        pass
+    try:
+        import app.main as mainmod
+        mainmod._SENDER_LOCKS.clear()
+    except Exception:
+        pass
+    db_path = tmp_path / "test_upgrade.db"
     await dbmod.engine.dispose()
     dbmod.engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", echo=False, future=True)
     dbmod.SessionLocal = async_sessionmaker(dbmod.engine, expire_on_commit=False, class_=AsyncSession)
-    if os.path.exists(db_path):
-        os.remove(db_path)
-    await init_db()
+    async with dbmod.engine.begin() as conn:
+        await conn.run_sync(dbmod.Base.metadata.create_all)
     yield
     await dbmod.engine.dispose()
-    if os.path.exists(db_path):
-        os.remove(db_path)
+    try:
+        from app.config import get_settings
+        get_settings.cache_clear()
+    except Exception:
+        pass
 
 
 @pytest.mark.asyncio

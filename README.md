@@ -62,6 +62,12 @@ If no response within 8s, deterministic fallback extracts basic slots and the UI
 pytest
 ```
 
+## Architecture / workflow / schema
+- Architecture: `ARCHITECTURE.md`
+- Workflow: `docs/WORKFLOW.md`
+- DB schema: `docs/DB_SCHEMA.md`
+- API docs: `docs/API.md` and live FastAPI docs at `/docs` (Swagger UI) when server is running.
+
 ## Key API endpoints
 - `POST /api/chat` - seller chat pipeline
 - `POST /webhooks/waakg` | `/webhooks/textbee` | `/webhooks/email` | `/webhooks/bolna`
@@ -72,5 +78,29 @@ pytest
 - `POST /api/admin/leads/{draft_id}/decision`
 - `POST /upload/{token}` - magic upload link
 
-## Prototype vs Enterprise roadmap
-See `ARCHITECTURE.md` for the full matrix: WA-AKG -> Meta Cloud API, Textbee -> Twilio/approved SMS+TRAI DLT, IMAP/SMTP -> dedicated SMTP, Bolna/browser voice -> compliant telephony/CPaaS, local SQLite -> managed Postgres, demo LLM -> enterprise LLM gateway, DPDP controls.
+## Known limitations
+- The bot LLM brain depends on `scripts/watch_agent_jobs.py` (agent bridge worker). For channel tests that need LLM replies, start it in foreground (or a managed process) alongside the app; if it is not running, jobs may timeout/fallback.
+- Demo was run on Termux + Cloudflare quick tunnel; the live public URL is temporary and may not always be up.
+- Prototype scope: WhatsApp via WA-AKG, SMS via TextBee, Email via IMAP/SMTP polling, Voice via Bolna/webhook; production migration path is documented in `ARCHITECTURE.md`.
+
+## Scope (current assignment)
+
+**In scope now**
+- Seller onboarding bots across channels: **Web chat bot, WhatsApp (WA-AKG), SMS (TextBee), Email (IMAP/SMTP webhook/poller), Bolna/Ananya voice webhook**.
+- Bots gather maximum possible property information from whichever channel the user chooses, run extraction/validation/duplicate checks, track completion %, missing fields, and push to a **Beowned-style draft card + existing manual completion flow**.
+- Cross-channel same-seller draft reuse, duplicate/same-info detection, secure draft/resume links (token-scoped), and manual upload/edit/review handoff.
+
+**Out of scope for now (future development)**
+- End-to-end bot completion inside chat/call/email (collecting uploads, verifying docs/video, completing missing fields, and making listing live entirely through bots).
+- 5-minute secured upload/completion links gated by production Beowned login/OTP.
+- Full production identity/auth, RBAC, audit/compliance hardening.
+
+**Production/commercial path (future)**
+- **WhatsApp**: migrate WA-AKG prototype to **Meta WhatsApp Business Platform / Cloud API** (approved templates, opt-in, quality/rate governance).
+- **SMS**: migrate TextBee to **Twilio** or approved SMS provider with **TRAI DLT** compliance.
+- **Email**: migrate IMAP/SMTP app-password prototype to commercial/licensed email service (SES/SendGrid/Postmark or equivalent) with SPF/DKIM/DMARC and consent controls.
+- **Voice**: Bolna/browser voice to compliant telephony/CPaaS.
+- **Media/files**: move local uploads to **AWS S3 (or equivalent) with secured bucket policies and signed URL** upload/download for images, video, and legal docs.
+- **Data/LLM/ops**: managed Postgres, enterprise LLM gateway, DPDP controls, observability, RBAC/SSO.
+
+See `ARCHITECTURE.md` for the full prototype vs enterprise matrix.

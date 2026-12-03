@@ -3,273 +3,199 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Beowned Seller Onboarding AI</title>
+  <title>Beowned — Seller Onboarding</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
-          fontFamily: { sans: ['Inter', 'sans-serif'], display: ['Plus Jakarta Sans', 'sans-serif'] },
+          fontFamily: { sans: ['DM Sans', 'sans-serif'], serif: ['Instrument Serif', 'serif'] },
           colors: {
-            brand: { 50:'#f0fdfa',100:'#ccfbf1',200:'#99f6e4',400:'#2dd4bf',500:'#14b8a6',600:'#0d9488',700:'#0f766e',800:'#115e59',900:'#134e4a' }
+            ink: '#1c1917', stone: '#78716c', paper: '#fafaf9', line: '#e7e5e4',
+            accent: '#1f5c4e', accentSoft: '#ecf4f1'
           }
         }
       }
     }
   </script>
   <style>
-    :root { --bg:#0b1220; --surface:#111827; --surface2:#0f172a; --text:#e5eefb; --muted:#94a3b8; --border:#243041; --ring:#2dd4bf; }
-    body { background: radial-gradient(1200px 600px at 10% -10%, rgba(20,184,166,.12), transparent 50%), linear-gradient(180deg,#0b1220 0%, #0a101c 100%); color:var(--text); font-family:Inter,sans-serif; }
-    .font-display{font-family:'Plus Jakarta Sans',sans-serif;}
-    .glass{background:rgba(17,24,39,.72); border:1px solid rgba(51,65,85,.55); backdrop-filter: blur(12px); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 14px 40px rgba(0,0,0,.28);}
-    .tab-btn{padding:.65rem 1rem;border-radius:.75rem;font-size:.875rem;font-weight:600;color:#94a3b8;transition:all .2s ease;cursor:pointer;}
-    .tab-btn:hover{background:rgba(51,65,85,.35);color:#e2e8f0;}
-    .tab-active{background:#0f766e;color:#ecfeff !important;box-shadow:0 8px 24px rgba(15,118,110,.35);}
-    .muted{color:var(--muted);} .btn{padding:.55rem .9rem;border-radius:.75rem;font-size:.875rem;font-weight:600;transition:all .2s ease;cursor:pointer;}
-    .btn:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--ring);outline-offset:2px;}
-    .btn-secondary{background:rgba(30,41,59,.7);border:1px solid rgba(71,85,105,.55);color:#e2e8f0;} .btn-secondary:hover{background:rgba(51,65,85,.8);border-color:rgba(100,116,139,.7);}
-    .btn-primary{background:#0f766e;color:white;} .btn-primary:hover{background:#115e59;}
-    .metric-label{font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;color:#94a3b8;font-weight:700;}
-    pre{white-space:pre-wrap;word-break:break-word;}
-    .chat-bubble-user{background:#0f766e;color:#f0fdfa;margin-left:2rem;}
-    .chat-bubble-assistant{background:rgba(30,41,59,.65);border:1px solid rgba(71,85,105,.45);margin-right:2rem;color:#e2e8f0;}
-    .chat-bubble-system{background:rgba(30,58,138,.25);border:1px solid rgba(59,130,246,.25);color:#bfdbfe;}
-    .input-dark{background:rgba(15,23,42,.8);border:1px solid rgba(71,85,105,.55);color:#e5eefb;} .input-dark::placeholder{color:#64748b;}
+    :root { --bg:#f7f6f3; --surface:#ffffff; --text:#1c1917; --muted:#6b6560; --border:#e7e5e4; --accent:#1f5c4e; }
+    body { background:var(--bg); color:var(--text); font-family:'DM Sans',sans-serif; }
+    .font-serif { font-family:'Instrument Serif',serif; }
+    .panel { background:var(--surface); border:1px solid var(--border); border-radius:16px; }
+    .metric-label { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+    .btn { padding:.625rem 1rem; border-radius:10px; font-size:.875rem; font-weight:600; transition:background-color .15s,border-color .15s,color .15s; cursor:pointer; }
+    .btn:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    .btn-primary { background:var(--accent); color:#fff; }
+    .btn-primary:hover { background:#184a3f; }
+    .btn-secondary { background:#fff; border:1px solid var(--border); color:var(--text); }
+    .btn-secondary:hover { background:#f5f5f4; border-color:#d6d3d1; }
+    .input { background:#fff; border:1px solid #d6d3d1; color:var(--text); border-radius:10px; }
+    .input::placeholder { color:#a8a29e; }
+    .input:focus { border-color:#8baea5; outline:none; box-shadow:0 0 0 3px rgba(31,92,78,.08); }
+    .chat-bubble-user { background:#1f5c4e; color:#fff; margin-left:2rem; }
+    .chat-bubble-assistant { background:#fff; border:1px solid var(--border); margin-right:2rem; color:var(--text); }
+    .chat-bubble-system { background:#f5f5f4; border:1px solid #e7e5e4; color:#57534e; margin-right:1rem; }
+    .channel-badge { display:inline-flex; align-items:center; gap:.375rem; padding:.375rem .625rem; border-radius:999px; border:1px solid var(--border); background:#fff; font-size:12px; color:#44403c; }
+    .channel-dot { width:7px; height:7px; border-radius:999px; background:#a8a29e; }
+    .channel-live .channel-dot { background:#16a34a; }
+    .channel-live { border-color:#d9eadf; background:#f7fbf8; }
+    .channel-warn .channel-dot { background:#d97706; }
+    .channel-warn { border-color:#f0e2c6; background:#fffaf2; }
+    .channel-off .channel-dot { background:#dc2626; }
+    .channel-off { border-color:#f1d4d4; background:#fff8f8; }
     @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
   </style>
 </head>
 <body class="min-h-screen">
-  <div class="max-w-[1400px] mx-auto p-4 md:p-6 lg:p-8">
-    <header class="mb-6 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-      <div class="space-y-2">
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-950/50 border border-teal-800/50 text-teal-300 text-xs font-semibold tracking-wide">
-          <span class="w-2 h-2 rounded-full bg-teal-400"></span> Beowned PropTech AI
-        </div>
+  <div class="max-w-6xl mx-auto px-4 py-6 md:px-6 md:py-8">
+    <header class="mb-8 pb-6 border-b border-[#e7e5e4]">
+      <div class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 class="font-display text-3xl md:text-4xl font-extrabold tracking-tight text-slate-100">Seller Onboarding Command Center</h1>
-          <p class="muted mt-2 max-w-3xl text-sm md:text-base">Capture seller intent, extract property details, track completion, and manage human review across Web, WhatsApp, SMS, Email, and Voice.</p>
+          <p class="text-sm font-medium text-[#1f5c4e] mb-2">Beowned</p>
+          <h1 class="font-serif text-4xl md:text-5xl leading-[1.05] text-[#1c1917] tracking-tight">Seller onboarding</h1>
+          <p class="mt-3 text-[15px] text-[#57534e] max-w-2xl leading-relaxed">Collect property details, track draft progress, and continue conversations across web, WhatsApp, SMS, email, and call.</p>
         </div>
-      </div>
-      <div class="flex gap-2 flex-wrap bg-slate-900/70 border border-slate-700/60 rounded-2xl p-1.5 shadow-sm">
-        <button id="tab-seller" class="tab-btn tab-active" onclick="showTab('seller')">Seller Onboarding</button>
-        <button id="tab-voice" class="tab-btn" onclick="showTab('voice')">Live Voice / Simulator</button>
-        <button id="tab-admin" class="tab-btn" onclick="showTab('admin')">Admin Dashboard</button>
+        <div class="text-sm text-[#78716c] md:text-right">
+          <div class="font-medium text-[#44403c]">Demo workspace</div>
+          <div>All channels active for testing</div>
+        </div>
       </div>
     </header>
 
-    <div id="channel-status-strip" class="glass rounded-2xl p-4 md:p-5 mb-6">
-      <div class="flex items-center justify-between gap-3 flex-wrap">
+    <div id="channel-status-strip" class="panel p-4 md:p-5 mb-6">
+      <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
         <div>
-          <div class="metric-label">Operations</div>
-          <div class="text-sm md:text-base font-semibold text-slate-100 font-display">Live Channel Status</div>
+          <div class="metric-label">Channel status</div>
+          <div class="text-sm text-[#57534e] mt-1">Live availability for the demo environment.</div>
         </div>
-        <div id="channel-status-updated" class="text-xs muted">Loading...</div>
+        <div id="channel-status-updated" class="text-xs text-[#78716c]">Loading...</div>
       </div>
-      <div id="channel-status-badges" class="mt-3 flex flex-wrap gap-2 text-xs"></div>
+      <div id="channel-status-badges" class="flex flex-wrap gap-2"></div>
     </div>
 
     <section id="panel-seller" class="space-y-6">
-      <div class="glass rounded-3xl p-6 md:p-8 overflow-hidden relative">
-        <div class="absolute inset-0 bg-gradient-to-r from-teal-500/10 via-transparent to-blue-500/10 pointer-events-none"></div>
-        <div class="relative grid lg:grid-cols-2 gap-6 items-center">
-          <div>
-            <div class="metric-label text-teal-300">Beowned Seller Onboarding</div>
-            <h2 class="font-display text-3xl md:text-4xl font-extrabold text-slate-100 mt-2">Sell With Confidence &amp; Ease</h2>
-            <p class="text-slate-400 mt-3 max-w-xl">Choose how you want to list. Our AI-assisted flow captures details, creates your draft, and helps you complete onboarding fast.</p>
+      <div class="grid lg:grid-cols-[1.15fr_.85fr] gap-6">
+        <div class="panel p-6 md:p-7">
+          <p class="metric-label text-[#1f5c4e] mb-3">List your property</p>
+          <h2 class="font-serif text-3xl md:text-4xl leading-tight text-[#1c1917] max-w-xl">A straightforward way to start your listing.</h2>
+          <p class="mt-3 text-[15px] text-[#57534e] max-w-xl leading-relaxed">Share the basics over chat, WhatsApp, SMS, or a call. We’ll build the draft and keep the next steps clear.</p>
+
+          <div class="mt-8 grid sm:grid-cols-2 gap-3">
+            <button onclick="openChatDrawer()" class="text-left p-4 rounded-xl border border-[#d6d3d1] bg-[#1f5c4e] text-white hover:bg-[#184a3f] transition cursor-pointer">
+              <div class="font-semibold">Start web chat</div>
+              <div class="text-sm text-white/80 mt-1">Talk to the assistant in this page</div>
+            </button>
+            <button onclick="openWhatsAppFlow()" class="text-left p-4 rounded-xl border border-[#e7e5e4] bg-white hover:bg-[#fafaf9] hover:border-[#d6d3d1] transition cursor-pointer">
+              <div class="font-semibold text-[#1c1917]">WhatsApp</div>
+              <div class="text-sm text-[#78716c] mt-1">Send a greeting via WA-AKG</div>
+            </button>
+            <button onclick="openSMSFlow()" class="text-left p-4 rounded-xl border border-[#e7e5e4] bg-white hover:bg-[#fafaf9] hover:border-[#d6d3d1] transition cursor-pointer">
+              <div class="font-semibold text-[#1c1917]">SMS</div>
+              <div class="text-sm text-[#78716c] mt-1">Send draft details by text</div>
+            </button>
+            <button onclick="openManualDraft()" class="text-left p-4 rounded-xl border border-[#e7e5e4] bg-white hover:bg-[#fafaf9] hover:border-[#d6d3d1] transition cursor-pointer">
+              <div class="font-semibold text-[#1c1917]">Open draft</div>
+              <div class="text-sm text-[#78716c] mt-1">Continue in the manual editor</div>
+            </button>
           </div>
-          <div class="glass rounded-2xl p-5 border border-teal-800/30 bg-slate-950/30">
-            <div class="flex items-center justify-between gap-3 mb-4">
-              <div>
-                <div class="text-lg font-bold font-display text-slate-100">List Your Property</div>
-                <div class="text-sm text-slate-400">List your property in 60 sec.</div>
-              </div>
-              <span class="text-[11px] px-2.5 py-1 rounded-full bg-teal-950/60 border border-teal-700/40 text-teal-300 font-semibold whitespace-nowrap">Just Speak &amp; List</span>
-            </div>
-            <div class="mb-3">
-              <label for="dial-number" class="metric-label block mb-1">Call &amp; List Number</label>
-              <input id="dial-number" class="input-dark w-full rounded-xl px-3 py-2.5 text-sm" placeholder="+917821816193" value="+917821816193" />
-            </div>
-            <div class="grid sm:grid-cols-2 gap-3">
-              <button onclick="dialBolna()" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
-                <div class="font-semibold text-slate-100">Call &amp; List</div><div class="text-xs text-slate-400 mt-1">Live call with Ananya via Bolna</div>
-              </button>
-              <button onclick="openWhatsAppFlow()" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
-                <div class="font-semibold text-slate-100">WhatsApp</div><div class="text-xs text-slate-400 mt-1">Start/sent via WA-AKG</div>
-              </button>
-              <button onclick="openSMSFlow()" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
-                <div class="font-semibold text-slate-100">SMS</div><div class="text-xs text-slate-400 mt-1">Start/send via TextBee SMS</div>
-              </button>
-              <button onclick="showTab('voice')" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
-                <div class="font-semibold text-slate-100">Voice Note</div><div class="text-xs text-slate-400 mt-1">Open Live Voice / Voice-Note recorder</div>
-              </button>
-              <button onclick="openManualDraft()" class="text-left p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 hover:border-teal-600/60 hover:bg-slate-800/60 transition cursor-pointer">
-                <div class="font-semibold text-slate-100">Create Manually</div><div class="text-xs text-slate-400 mt-1">Open Beowned draft manual-entry editor</div>
-              </button>
-              <button onclick="openChatDrawer()" class="text-left p-4 rounded-xl bg-teal-950/30 border border-teal-800/40 hover:border-teal-600/60 hover:bg-teal-950/50 transition cursor-pointer">
-                <div class="font-semibold text-teal-100">Web Chatbot</div><div class="text-xs text-teal-300/80 mt-1">Open floating chat assistant</div>
-              </button>
-            </div>
+        </div>
+
+        <div class="panel p-6 md:p-7">
+          <p class="metric-label mb-3">Call &amp; list</p>
+          <h3 class="text-xl font-semibold text-[#1c1917]">Talk to Ananya</h3>
+          <p class="mt-2 text-sm text-[#57534e] leading-relaxed">Place a live onboarding call through Bolna. Use a test number allowed by your demo setup.</p>
+          <div class="mt-5">
+            <label for="dial-number" class="block text-sm font-medium text-[#44403c] mb-1.5">Phone number</label>
+            <input id="dial-number" class="input w-full px-3 py-2.5 text-sm" placeholder="+917821816193" value="+917821816193" />
+          </div>
+          <div class="mt-4 flex gap-3">
+            <button onclick="dialBolna()" class="btn btn-primary flex-1">Call now</button>
+            <button onclick="openChatDrawer()" class="btn btn-secondary flex-1">Use chat instead</button>
+          </div>
+          <div class="mt-6 pt-5 border-t border-[#e7e5e4]">
+            <p class="text-xs text-[#78716c] leading-relaxed">For the demo, calls, WhatsApp, SMS, email, and web chat all feed into the same onboarding flow.</p>
           </div>
         </div>
       </div>
 
-      <div class="grid lg:grid-cols-3 gap-6">
-        <div class="glass rounded-3xl p-5 md:p-6 space-y-5 lg:col-span-1">
-          <div class="grid grid-cols-2 gap-4">
-            <div class="p-4 rounded-2xl bg-slate-900/60 border border-slate-700/60">
-              <div class="metric-label">Lead / PROP ID</div>
-              <div id="prop-id" class="font-mono text-sm mt-2 text-slate-100 break-all">Not minted yet</div>
-            </div>
-            <div class="p-4 rounded-2xl bg-slate-900/60 border border-slate-700/60">
-              <div class="metric-label">Progress</div>
-              <div class="mt-2 flex items-center gap-2">
-                <div class="flex-1 bg-slate-700 rounded-full h-2.5"><div id="progress-bar" class="bg-teal-500 h-2.5 rounded-full transition-all duration-300" style="width:0%"></div></div>
-                <div id="progress-text" class="text-sm font-semibold text-slate-300">0%</div>
-              </div>
-            </div>
-          </div>
-          <div class="p-4 rounded-2xl bg-slate-900/40 border border-slate-700/50">
-            <div class="metric-label mb-1">Stage / Status</div>
-            <div id="stage-text" class="text-sm font-medium text-slate-200">Property Type &amp; Location / collecting_details</div>
-          </div>
-          <div class="p-4 rounded-2xl bg-slate-900/40 border border-slate-700/50">
-            <div class="metric-label mb-1">Flags / Validation</div>
-            <div id="flags-text" class="text-xs text-slate-400 leading-relaxed">-</div>
-          </div>
-          <div id="summary-card" class="bg-teal-950/30 border border-teal-800/40 rounded-2xl p-4">
-            <div class="flex items-center justify-between gap-2 mb-2">
-              <div class="font-semibold font-display text-teal-100">Draft Summary</div>
-              <span class="text-[11px] px-2 py-1 rounded-full bg-slate-900/70 border border-teal-800/40 text-teal-300 font-semibold">Draft in Progress</span>
-            </div>
-            <div id="summary-score" class="text-sm text-slate-300">Completion: 0%</div>
-            <div id="summary-missing" class="text-xs mt-2 text-slate-400 leading-relaxed">Missing: -</div>
-            <a id="summary-upload" href="#" target="_blank" class="inline-flex mt-3 text-sm font-semibold text-teal-300 hover:text-teal-200 underline underline-offset-2 cursor-pointer">Open &amp; Complete Draft →</a>
-          </div>
-        </div>
-
-        <div class="glass rounded-3xl p-5 md:p-6 lg:col-span-2">
-          <div class="flex items-center justify-between mb-3 gap-3">
-            <div>
-              <div class="metric-label">Live Draft</div>
-              <h3 class="text-lg font-bold font-display text-slate-100">Extracted Fields</h3>
-            </div>
-            <button onclick="openChatDrawer()" class="btn btn-secondary text-xs">Open Web Chatbot</button>
-          </div>
-          <div class="text-sm text-slate-400 mb-3">Key details are summarized in the Draft Summary card. Expand below for developer/debug view.</div>
-          <details class="rounded-2xl border border-slate-800 bg-slate-950/60">
-            <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-slate-300">Developer JSON</summary>
-            <pre id="extracted-fields" class="text-xs text-slate-100 p-4 pt-0 overflow-auto">{}</pre>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <section id="panel-voice" class="hidden glass rounded-3xl p-5 md:p-6">
-      <div class="max-w-4xl">
-        <div class="metric-label">Voice Channel</div>
-        <h2 class="text-xl font-bold font-display text-slate-100 mb-2">Live Voice / Voice-Note Simulator</h2>
-        <p class="muted text-sm mb-5 leading-relaxed">Prototype uses browser simulator + adapter flow. Android non-rooted cellular VOICE_UPLINK injection is limited; production maps to compliant telephony/CPaaS.</p>
-        <div class="flex gap-2 mb-4">
-          <button class="btn btn-primary" onclick="startVoiceSim()">Start Voice Sim</button>
-          <button class="btn btn-secondary" onclick="stopVoiceSim()">Stop</button>
-        </div>
-        <label class="metric-label mb-2 block">Transcript</label>
-        <textarea id="voice-transcript" class="input-dark w-full h-44 rounded-2xl p-4 text-sm" placeholder="Voice transcript / voice-note text simulation..."></textarea>
-        <div class="mt-3 flex gap-2 flex-wrap"><button class="btn bg-emerald-600 hover:bg-emerald-500 text-white" onclick="sendVoiceTranscript()">Send Transcript to Pipeline</button><button class="btn btn-secondary" onclick="fillBolnaSample()">Fill Bolna Sample</button></div>
-        <pre id="voice-log" class="mt-4 text-xs bg-slate-950 text-slate-100 p-4 rounded-2xl h-44 overflow-auto border border-slate-800">Voice simulator ready.</pre>
-      </div>
-    </section>
-
-    <section id="panel-admin" class="hidden space-y-6">
-      <div class="glass rounded-3xl p-5 md:p-6">
-        <div class="flex items-center justify-between mb-4 gap-3 flex-wrap">
+      <div class="panel p-6 md:p-7">
+        <div class="flex items-center justify-between gap-3 mb-5">
           <div>
-            <div class="metric-label">HITL Operations</div>
-            <h2 class="text-xl font-bold font-display text-slate-100">Admin Dashboard</h2>
+            <p class="metric-label">Draft progress</p>
+            <h3 class="text-xl font-semibold text-[#1c1917] mt-1">Current listing draft</h3>
           </div>
-          <div class="flex gap-2"><button class="btn btn-secondary" onclick="loadLeads()">Refresh</button><button class="btn btn-secondary" onclick="seedDemo()">Seed Info</button></div>
+          <span class="text-xs px-2.5 py-1 rounded-full bg-[#f5f5f4] border border-[#e7e5e4] text-[#57534e] font-medium">Live</span>
         </div>
-        <div class="overflow-auto rounded-2xl border border-slate-700/60 bg-slate-950/30">
-          <table class="w-full text-sm min-w-[1100px]">
-            <thead class="text-left bg-slate-900/80 text-slate-300 border-b border-slate-700/60"><tr><th class="p-3 font-semibold">PROP</th><th class="p-3 font-semibold">Seller</th><th class="p-3 font-semibold">Channel</th><th class="p-3 font-semibold">Stage</th><th class="p-3 font-semibold">Status</th><th class="p-3 font-semibold">%</th><th class="p-3 font-semibold">Flags / Verification</th><th class="p-3 font-semibold">Dup</th><th class="p-3 font-semibold">HITL</th><th class="p-3 font-semibold">Action</th></tr></thead>
-            <tbody id="leads-body" class="divide-y divide-slate-800/80"><tr><td class="p-3 muted" colspan="10">No leads loaded.</td></tr></tbody>
-          </table>
-        </div>
-      </div>
 
-      <div class="grid xl:grid-cols-2 gap-6">
-        <div class="glass rounded-3xl p-5 md:p-6">
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="font-semibold font-display text-slate-100">Lead Detail / Live Audit &amp; Retry Log</h3>
-            <span class="text-xs text-slate-500">Full draft, audit, duplicates, docs</span>
+        <div class="grid sm:grid-cols-3 gap-4 mb-5">
+          <div class="rounded-xl border border-[#e7e5e4] bg-[#fcfcfb] p-4">
+            <div class="metric-label">PROP ID</div>
+            <div id="prop-id" class="font-mono text-sm mt-2 text-[#1c1917] break-all">Not minted yet</div>
           </div>
-          <pre id="lead-detail" class="text-xs bg-slate-950 text-slate-100 p-4 rounded-2xl h-[420px] overflow-auto border border-slate-800">Select a lead.</pre>
+          <div class="rounded-xl border border-[#e7e5e4] bg-[#fcfcfb] p-4">
+            <div class="metric-label">Completion</div>
+            <div class="mt-2 flex items-center gap-3">
+              <div class="flex-1 bg-[#e7e5e4] rounded-full h-2"><div id="progress-bar" class="bg-[#1f5c4e] h-2 rounded-full transition-all duration-300" style="width:0%"></div></div>
+              <div id="progress-text" class="text-sm font-semibold text-[#44403c] w-10 text-right">0%</div>
+            </div>
+          </div>
+          <div class="rounded-xl border border-[#e7e5e4] bg-[#fcfcfb] p-4">
+            <div class="metric-label">Status</div>
+            <div id="stage-text" class="text-sm font-medium text-[#1c1917] mt-2">Collecting details</div>
+          </div>
         </div>
-        <div class="glass rounded-3xl p-5 md:p-6 space-y-4">
-          <div>
-            <h3 class="font-semibold font-display text-slate-100">HITL / Duplicate Actions</h3>
-            <p class="text-sm muted mt-1">Review, resolve duplicates, and approve/reject seller drafts.</p>
+
+        <div id="summary-card" class="rounded-xl border border-[#dce7e3] bg-[#f7fbf9] p-5">
+          <div class="flex items-center justify-between gap-3 mb-3">
+            <div class="font-semibold text-[#1c1917]">Draft summary</div>
+            <span class="text-xs text-[#1f5c4e] font-medium">In progress</span>
           </div>
-          <div class="p-4 rounded-2xl bg-slate-900/60 border border-slate-700/60 text-sm text-slate-300">Selected draft: <span id="selected-draft" class="font-mono text-slate-100">none</span></div>
-          <div class="flex gap-2 flex-wrap">
-            <button class="btn bg-emerald-600 hover:bg-emerald-500 text-white" onclick="hitl('approve')">Approve</button>
-            <button class="btn bg-rose-600 hover:bg-rose-500 text-white" onclick="hitl('reject')">Reject</button>
-            <button class="btn bg-amber-500 hover:bg-amber-400 text-slate-950" onclick="hitl('needs_info')">Needs Info</button>
-          </div>
-          <div>
-            <label class="metric-label block mb-2">Duplicate match ID</label>
-            <input id="match-id" class="input-dark w-full rounded-xl px-3 py-2.5 text-sm" placeholder="dup_..." />
-          </div>
-          <div class="flex gap-2 flex-wrap">
-            <button class="btn btn-secondary" onclick="dupAction('confirm')">Confirm Duplicate</button>
-            <button class="btn btn-secondary" onclick="dupAction('merge')">Merge</button>
-            <button class="btn btn-secondary" onclick="dupAction('ignore')">Ignore</button>
-          </div>
-          <div class="text-xs muted bg-blue-950/30 border border-blue-800/30 text-blue-200 rounded-xl p-3">Use the detail panel to copy match IDs. Approve/reject requires a selected draft.</div>
+          <div id="summary-score" class="text-sm text-[#44403c]">Completion: 0%</div>
+          <div id="summary-missing" class="text-sm mt-2 text-[#57534e] leading-relaxed">Missing: -</div>
+          <a id="summary-upload" href="#" target="_blank" class="inline-flex mt-4 text-sm font-semibold text-[#1f5c4e] hover:text-[#184a3f] underline underline-offset-4 cursor-pointer">Open &amp; complete draft →</a>
         </div>
       </div>
     </section>
   </div>
 
   <!-- Floating Web Chatbot -->
-  <div id="chat-drawer" class="fixed inset-x-0 bottom-0 md:inset-x-auto md:bottom-24 md:right-6 md:w-[min(92vw,420px)] max-h-[85vh] md:max-h-[72vh] hidden z-50 bg-slate-950 border-t md:border border-slate-700/70 md:rounded-2xl rounded-t-2xl shadow-2xl overflow-hidden">
-    <div class="flex items-center justify-between px-4 py-3 border-b border-slate-700/60 bg-slate-900/80">
+  <div id="chat-drawer" class="fixed inset-x-0 bottom-0 md:inset-x-auto md:bottom-24 md:right-6 md:w-[min(92vw,420px)] max-h-[85vh] md:max-h-[72vh] hidden z-50 bg-white border-t md:border border-[#e7e5e4] md:rounded-2xl rounded-t-2xl shadow-[0_20px_60px_rgba(28,25,23,.12)] overflow-hidden">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-[#e7e5e4] bg-[#fcfcfb]">
       <div>
-        <div class="text-sm font-bold font-display text-slate-100">Web Chatbot</div>
-        <div class="text-[11px] text-slate-400">Channel: <span id="seller-channel" class="font-semibold text-slate-200">web</span></div>
+        <div class="text-sm font-semibold text-[#1c1917]">Beowned assistant</div>
+        <div class="text-xs text-[#78716c]">Web chat · <span id="seller-channel" class="font-medium text-[#57534e]">web</span></div>
       </div>
-      <button onclick="closeChatDrawer()" class="btn btn-secondary px-2 py-1 text-xs">Close</button>
+      <button onclick="closeChatDrawer()" class="btn btn-secondary px-2.5 py-1.5 text-xs">Close</button>
     </div>
-    <div id="chat-log" class="h-[360px] overflow-y-auto space-y-3 p-4 bg-slate-950/40">
+    <div id="chat-log" class="h-[360px] overflow-y-auto space-y-3 p-4 bg-[#f7f6f3]">
       <div class="p-4 rounded-2xl chat-bubble-assistant text-sm">
-        <div class="text-xs font-semibold text-teal-300 mb-1">Beowned Assistant</div>
-        Welcome to Beowned. Tell me about your property (type, city, locality, society, pincode, unit number, owner status).
+        <div class="text-xs font-semibold text-[#1f5c4e] mb-1">Beowned assistant</div>
+        <div class="whitespace-pre-wrap leading-relaxed">Welcome to Beowned. Tell me about your property — type, city, locality, society, pincode, unit number, and whether you’re the owner.</div>
       </div>
     </div>
-    <div class="p-3 border-t border-slate-700/60 bg-slate-900/70">
+    <div class="p-3 border-t border-[#e7e5e4] bg-white">
+      <div class="flex gap-2 mb-2">
+        <button class="btn btn-secondary text-xs px-2.5 py-1.5" onclick="fillSampleMessage()">Sample message</button>
+        <button class="btn btn-secondary text-xs px-2.5 py-1.5" onclick="restartDemoFlow()">Restart flow</button>
+      </div>
       <div class="flex gap-2">
-        <input id="chat-input" class="input-dark flex-1 rounded-xl px-3 py-2.5 text-sm" placeholder="Type seller message..." onkeydown="if(event.key==='Enter')sendChat()" />
+        <input id="chat-input" class="input flex-1 px-3 py-2.5 text-sm" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendChat()" />
         <button class="btn btn-primary px-4" onclick="sendChat()">Send</button>
       </div>
     </div>
   </div>
-  <button id="chat-bubble" onclick="toggleChatDrawer()" class="fixed bottom-4 right-4 md:right-6 z-50 rounded-full px-4 py-3 bg-teal-600 hover:bg-teal-500 text-white font-semibold shadow-lg shadow-teal-900/40 cursor-pointer">Chat</button>
+  <button id="chat-bubble" onclick="toggleChatDrawer()" class="fixed bottom-4 right-4 md:right-6 z-50 rounded-full px-4 py-3 bg-[#1f5c4e] hover:bg-[#184a3f] text-white font-semibold shadow-[0_8px_24px_rgba(31,92,78,.25)] cursor-pointer">Chat</button>
 
 <script>
-let activeDraftId = null; let activePropId = null; let selectedDraftId = null; let currentTab='seller';
-function showTab(name){ currentTab=name; for(const t of ['seller','voice','admin']){ document.getElementById('panel-'+t).classList.toggle('hidden', t!==name); document.getElementById('tab-'+t).classList.toggle('tab-active', t===name);} if(name==='admin') loadLeads(); }
-function appendChat(role, text){ const log=document.getElementById('chat-log'); const div=document.createElement('div'); const cls = role==='user' ? 'chat-bubble-user' : (role==='assistant' ? 'chat-bubble-assistant' : 'chat-bubble-system'); div.className='p-4 rounded-2xl text-sm '+cls; const label = role==='user' ? 'You' : (role==='assistant' ? 'Beowned Assistant' : 'System'); const labelCls = role==='user' ? 'text-teal-100' : (role==='assistant' ? 'text-teal-300' : 'text-blue-300'); div.innerHTML=`<div class="text-xs font-semibold mb-1 ${labelCls}">${label}</div><div class="whitespace-pre-wrap leading-relaxed"></div>`; div.querySelector('.whitespace-pre-wrap').textContent=text; log.appendChild(div); log.scrollTop=log.scrollHeight; }
-function updateDraftUI(d){ activeDraftId=d.id; activePropId=d.prop_id; document.getElementById('prop-id').textContent=d.prop_id||'Not minted yet'; document.getElementById('progress-bar').style.width=(d.completion_pct||0)+'%'; document.getElementById('progress-text').textContent=(d.completion_pct||0)+'%'; document.getElementById('stage-text').textContent=`${d.stage} / ${d.status}${d.sub_state ? ' ('+d.sub_state+')' : ''}`; document.getElementById('flags-text').textContent=[...(d.admin_flags||[]), ...(d.validation_errors||[])].join(' | ')||'-'; document.getElementById('extracted-fields').textContent=JSON.stringify(d.data||{}, null, 2); }
-function renderSummary(summary, links){ if(!summary) return; document.getElementById('summary-score').textContent = `Completion: ${summary.completion_pct}% (${summary.missing_count||0} missing)`; const missing = (summary.missing_items||[]).map(m=>m.label).join(', '); document.getElementById('summary-missing').textContent = 'Missing: ' + (missing || 'None'); const a=document.getElementById('summary-upload'); if(links && links.upload_url){ a.href=links.upload_url; a.textContent='Open & Complete Draft →'; a.classList.remove('pointer-events-none'); } else { a.href='#'; a.textContent='Draft link available after PROP-ID is minted'; }
-}
+let activeDraftId = null; let activePropId = null;
+function appendChat(role, text){ const log=document.getElementById('chat-log'); const div=document.createElement('div'); const cls = role==='user' ? 'chat-bubble-user' : (role==='assistant' ? 'chat-bubble-assistant' : 'chat-bubble-system'); div.className='p-4 rounded-2xl text-sm '+cls; const label = role==='user' ? 'You' : (role==='assistant' ? 'Beowned assistant' : 'System'); const labelCls = role==='user' ? 'text-white/80' : (role==='assistant' ? 'text-[#1f5c4e]' : 'text-[#78716c]'); div.innerHTML=`<div class="text-xs font-semibold mb-1 ${labelCls}">${label}</div><div class="whitespace-pre-wrap leading-relaxed"></div>`; div.querySelector('.whitespace-pre-wrap').textContent=text; log.appendChild(div); log.scrollTop=log.scrollHeight; }
+function updateDraftUI(d){ activeDraftId=d.id; activePropId=d.prop_id; document.getElementById('prop-id').textContent=d.prop_id||'Not minted yet'; document.getElementById('progress-bar').style.width=(d.completion_pct||0)+'%'; document.getElementById('progress-text').textContent=(d.completion_pct||0)+'%'; const statusMap={collecting_details:'Collecting details',awaiting_interest:'Awaiting response',awaiting_fee_consent:'Awaiting fee confirmation',pending_human_review:'Pending review',approved:'Approved',declined:'Declined',duplicate_review:'Duplicate review'}; const st=statusMap[d.status]||statusMap[d.stage]||(d.status||'').replace(/_/g,' '); document.getElementById('stage-text').textContent=st ? st.charAt(0).toUpperCase()+st.slice(1) : 'Collecting details'; }
+function renderSummary(summary, links){ if(!summary) return; document.getElementById('summary-score').textContent = `Completion: ${summary.completion_pct}% (${summary.missing_count||0} missing)`; const missing = (summary.missing_items||[]).map(m=>m.label).join(', '); document.getElementById('summary-missing').textContent = 'Missing: ' + (missing || 'None'); const a=document.getElementById('summary-upload'); if(links && links.upload_url){ a.href=links.upload_url; a.textContent='Open & complete draft →'; a.classList.remove('pointer-events-none','text-[#a8a29e]'); a.classList.add('text-[#1f5c4e]'); } else { a.href='#'; a.textContent='Draft link available after PROP-ID is minted'; a.classList.add('text-[#a8a29e]'); a.classList.remove('text-[#1f5c4e]'); } }
 async function sendChat(textOverride=null, channel='web'){ const input=document.getElementById('chat-input'); const text=(textOverride ?? input.value).trim(); if(!text) return; appendChat('user', `[${channel}] ${text}`); input.value=''; try{ const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller', channel, text, draft_id:activeDraftId, prop_id:activePropId})}); const data=await res.json(); if(data.reply) appendChat('assistant', data.reply); if(data.draft) updateDraftUI(data.draft); renderSummary(data.draft_summary, data.resume_links); if(data.error) appendChat('system','Error: '+data.error); }catch(e){ appendChat('system','Request failed: '+e); } }
-async function loadLeads(){ const res=await fetch('/api/admin/leads'); const data=await res.json(); const body=document.getElementById('leads-body'); const rows=(data.leads||[]); if(!rows.length){ body.innerHTML='<tr><td class="p-3 muted" colspan="10">No leads yet.</td></tr>'; return; } body.innerHTML=rows.map(l=>{ const flags=[...(l.admin_flags||[])]; const d=l.data||{}; const ver=[]; if(d.is_owner===true) ver.push('OWNER'); if(d.fee_consent===true) ver.push('FEE'); if(d.tc_consent===true) ver.push('T&C'); if(l.human_review_status==='approved') ver.push('APPROVED'); const flagHtml=(flags.length?flags.map(f=>`<span class="inline-block px-1.5 py-0.5 rounded bg-amber-900/40 text-amber-200 mr-1 mb-1">${f}</span>`).join(''):'-') + (ver.length?`<div class="mt-1">${ver.map(v=>`<span class="inline-block px-1.5 py-0.5 rounded bg-emerald-900/40 text-emerald-200 mr-1 mb-1">${v}</span>`).join('')}</div>`:''); return `<tr class="hover:bg-slate-800/30 align-top"><td class="p-3 font-mono text-xs text-slate-300">${l.prop_id||'-'}</td><td class="p-3 text-slate-300">${l.seller_id}</td><td class="p-3"><span class="inline-flex px-2 py-1 rounded-full bg-slate-800 text-slate-300 text-xs font-medium">${l.channel}</span></td><td class="p-3 text-slate-300">${l.stage}</td><td class="p-3"><span class="inline-flex px-2 py-1 rounded-full bg-blue-950/50 text-blue-300 text-xs font-medium">${l.status}</span></td><td class="p-3 font-semibold text-slate-200">${l.completion_pct}%</td><td class="p-3 text-xs">${flagHtml}</td><td class="p-3 text-slate-300">${l.duplicate_status}</td><td class="p-3 text-slate-300">${l.human_review_status}</td><td class="p-3"><button class="text-teal-300 font-semibold hover:text-teal-200 underline underline-offset-2 cursor-pointer" onclick="selectDraft('${l.id}')">View</button></td></tr>`; }).join(''); }
-async function selectDraft(id){ selectedDraftId=id; document.getElementById('selected-draft').textContent=id; const res=await fetch('/api/admin/leads/'+id); const data=await res.json(); document.getElementById('lead-detail').textContent=JSON.stringify(data, null, 2); if(data.draft) updateDraftUI(data.draft); }
-async function hitl(decision){ if(!selectedDraftId) return alert('Select a draft first'); const res=await fetch(`/api/admin/leads/${selectedDraftId}/decision`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note:'admin dashboard action'})}); const data=await res.json(); await selectDraft(selectedDraftId); await loadLeads(); alert('HITL: '+JSON.stringify(data.draft?.human_review_status||data)); }
-async function dupAction(action){ const matchId=document.getElementById('match-id').value.trim(); if(!matchId) return alert('Enter match ID from detail panel'); const res=await fetch(`/api/admin/duplicates/${matchId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}); const data=await res.json(); if(selectedDraftId) await selectDraft(selectedDraftId); await loadLeads(); alert('Duplicate action: '+JSON.stringify(data)); }
 async function simulateWhatsApp(){ openChatDrawer(); if(!activeDraftId){ appendChat('system','Start your draft first, then I can send your Beowned draft link via WhatsApp.'); return; } appendChat('system','Sending your draft link via WhatsApp...'); try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller',channel:'web',text:'Please send this on WhatsApp',draft_id:activeDraftId,prop_id:activePropId})}); const d=await r.json(); if(d.handoff_result?.ok) appendChat('system','Draft link sent via WhatsApp.'); else appendChat('system','WhatsApp handoff requested. Check channel status or try again.'); if(d.draft) updateDraftUI(d.draft); renderSummary(d.draft_summary,d.resume_links); }catch(e){ appendChat('system','Could not send WhatsApp draft link right now.'); } }
 async function simulateSMS(){ openChatDrawer(); if(!activeDraftId){ appendChat('system','Start your draft first, then I can send your Beowned draft link via SMS.'); return; } appendChat('system','Sending your draft link via SMS...'); try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sender_id:'web-demo-seller',channel:'web',text:'Please send this on SMS',draft_id:activeDraftId,prop_id:activePropId})}); const d=await r.json(); if(d.handoff_result?.ok) appendChat('system','Draft link sent via SMS.'); else appendChat('system','SMS handoff requested. Check channel status or try again.'); if(d.draft) updateDraftUI(d.draft); renderSummary(d.draft_summary,d.resume_links); }catch(e){ appendChat('system','Could not send SMS draft link right now.'); } }
 function simulateEmail(){ openChatDrawer(); appendChat('system','To send your draft by email, share your email address in chat.'); }
@@ -285,11 +211,27 @@ async function dialBolna(){
     else appendChat('system', `Could not place call to ${to}. Please verify Bolna configuration and allowed number.`);
   }catch(e){ appendChat('system', `Call request failed for ${to}. Please try again.`); }
 }
-function startVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim started (browser WS/WebRTC placeholder).'; }
-function stopVoiceSim(){ document.getElementById('voice-log').textContent += '\nVoice sim stopped.'; }
-function fillBolnaSample(){ document.getElementById('voice-transcript').value='Bolna transcript: I want to sell my 2BHK in Pune, ABC Heights, A-101, 411045. I am the owner. Carpet 980, built up 1100, floor 3 of 10, furnished, price 1.02 Cr including taxes.'; }
-async function sendVoiceTranscript(){ const t=document.getElementById('voice-transcript').value.trim(); if(!t) return; await sendChat(t,'voice'); document.getElementById('voice-log').textContent += '\nTranscript sent to pipeline.'; }
-function seedDemo(){ alert('Run: .venv/bin/python scripts/seed_mock_data.py (or python scripts/seed_mock_data.py). Seed creates PROP-000001/2/3 for duplicate detection demo.'); }
+function fillSampleMessage(){
+  const input = document.getElementById('chat-input');
+  if(input){ input.value = 'Hi, I want to sell my 2BHK flat in Pune.'; input.focus(); }
+}
+async function restartDemoFlow(){
+  if(!confirm('Restart demo flow? This clears current draft/chat state for the demo seller.')) return;
+  try{
+    await fetch('/api/flow/restart', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({sender_id:'web-demo-seller', channel:'web', also_numbers:['+917821816193','917821816193@s.whatsapp.net']})});
+  }catch(e){}
+  activeDraftId = null; activePropId = null;
+  document.getElementById('prop-id').textContent='Not minted yet';
+  document.getElementById('progress-bar').style.width='0%';
+  document.getElementById('progress-text').textContent='0%';
+  document.getElementById('stage-text').textContent='Collecting details';
+  document.getElementById('summary-score').textContent='Completion: 0%';
+  document.getElementById('summary-missing').textContent='Missing: -';
+  const a=document.getElementById('summary-upload'); a.href='#'; a.textContent='Draft link available after PROP-ID is minted';
+  a.classList.add('text-[#a8a29e]'); a.classList.remove('text-[#1f5c4e]');
+  document.getElementById('chat-log').innerHTML = '<div class="p-4 rounded-2xl chat-bubble-assistant text-sm"><div class="text-xs font-semibold text-[#1f5c4e] mb-1">Beowned assistant</div><div class="whitespace-pre-wrap leading-relaxed">Welcome to Beowned. Tell me about your property — type, city, locality, society, pincode, unit number, and whether you’re the owner.</div></div>';
+  appendChat('system', 'Flow restarted. You can test from the beginning.');
+}
 function toggleChatDrawer(){ const d=document.getElementById('chat-drawer'); if(!d) return; d.classList.toggle('hidden'); }
 function openChatDrawer(){ const d=document.getElementById('chat-drawer'); if(d) d.classList.remove('hidden'); }
 function closeChatDrawer(){ const d=document.getElementById('chat-drawer'); if(d) d.classList.add('hidden'); }
@@ -317,11 +259,10 @@ async function loadChannelStatus(){
     wrap.innerHTML = items.map(c => {
       const live = !!c.live;
       const configured = !!c.configured;
-      const cls = live ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800/50' : (configured ? 'bg-amber-950/40 text-amber-300 border-amber-800/50' : 'bg-rose-950/40 text-rose-300 border-rose-800/50');
-      const dot = live ? 'bg-emerald-400' : (configured ? 'bg-amber-400' : 'bg-rose-400');
-      const label = live ? 'LIVE' : (configured ? 'DEGRADED' : 'NOT CONFIGURED');
-      const detail = c.detail ? ` · ${String(c.detail)}` : '';
-      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border ${cls} font-medium"><span class="w-2 h-2 rounded-full ${dot}"></span><span>${c.channel}</span><span class="opacity-80">${label}${detail}</span></span>`;
+      const cls = live ? 'channel-live' : (configured ? 'channel-warn' : 'channel-off');
+      const label = live ? 'Live' : (configured ? 'Degraded' : 'Not configured');
+      const detail = c.detail ? ` <span class="text-[#78716c]">· ${String(c.detail)}</span>` : '';
+      return `<span class="channel-badge ${cls}"><span class="channel-dot"></span><span class="font-medium text-[#44403c]">${c.channel}</span><span class="text-[#57534e]">${label}</span>${detail}</span>`;
     }).join('');
     if(updated) updated.textContent = 'Updated ' + new Date().toLocaleTimeString();
   }catch(e){
@@ -331,8 +272,7 @@ async function loadChannelStatus(){
 }
 async function pollLive(){
   try{
-    if(currentTab==='admin'){ await loadLeads(); if(selectedDraftId) await selectDraft(selectedDraftId); }
-    if(currentTab==='seller' && activeDraftId){ const res=await fetch('/api/admin/leads/'+activeDraftId); if(res.ok){ const data=await res.json(); if(data.draft){ updateDraftUI(data.draft); renderSummary(buildSummaryFromDraft(data.draft), buildLinksFromDraft(data.draft)); } } }
+    if(activeDraftId){ const res=await fetch('/api/admin/leads/'+activeDraftId); if(res.ok){ const data=await res.json(); if(data.draft){ updateDraftUI(data.draft); renderSummary(buildSummaryFromDraft(data.draft), buildLinksFromDraft(data.draft)); } } }
   }catch(e){}
 }
 function buildSummaryFromDraft(d){ const data=d.data||{}; return {completion_pct:d.completion_pct||0, missing_count:(d.missing_count||0), missing_items:[]}; }

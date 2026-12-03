@@ -90,13 +90,14 @@ def normalize_int(v: Any) -> Any:
     if isinstance(v, int):
         return v
     if isinstance(v, float):
-        return int(v)
+        return int(v) if v.is_integer() else float(v)
     s = str(v).strip().lower().replace(",", "")
-    m = re.search(r"-?\d+", s)
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
     if not m:
         return None
     try:
-        return int(m.group(0))
+        f = float(m.group(0))
+        return int(f) if f.is_integer() else f
     except Exception:
         return None
 
@@ -117,13 +118,15 @@ def normalize_float(v: Any) -> Any:
 
 
 _PRICE_UNITS = {
-    "cr": 10_000_000,
     "crore": 10_000_000,
     "crores": 10_000_000,
-    "l": 100_000,
-    "lac": 100_000,
+    "cr": 10_000_000,
+    "crs": 10_000_000,
     "lakh": 100_000,
     "lakhs": 100_000,
+    "lac": 100_000,
+    "lacs": 100_000,
+    "l": 100_000,
     "k": 1_000,
     "thousand": 1_000,
 }
@@ -136,13 +139,20 @@ def normalize_indian_price(v: Any) -> Any:
         return float(v)
     s = str(v).strip().lower().replace(",", "")
     s = s.replace("₹", "").replace("rs.", "").replace("rs", "").replace("inr", "").strip()
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(cr(?:ore)?s?|lacs?|lakhs?|l|k|thousand)?", s)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(crores?|crs?|cr|lakhs?|lacs?|l|k|thousand)\b", s)
+    if not m:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(crores?|crs?|cr|lakhs?|lacs?|l|k|thousand)?", s)
     if not m:
         return normalize_float(s)
     num = float(m.group(1))
-    unit = (m.group(2) or "").strip()
+    unit = (m.group(2) or "").strip().lower()
+    if not unit:
+        return num
     for k, mult in _PRICE_UNITS.items():
-        if unit == k or unit.startswith(k):
+        if unit == k:
+            return num * mult
+    for k, mult in _PRICE_UNITS.items():
+        if unit.startswith(k):
             return num * mult
     return num
 
@@ -179,20 +189,101 @@ def normalize_date(v: Any, today: Optional[date] = None) -> Any:
     return None
 
 
+ENUM_SYNONYMS: dict[str, str] = {
+    # property type
+    "flat": "Apartment/Flat", "apartment": "Apartment/Flat", "apartment/flat": "Apartment/Flat", "apt": "Apartment/Flat",
+    "villa": "Villa/Bungalow", "bungalow": "Villa/Bungalow", "villa/bungalow": "Villa/Bungalow",
+    "rowhouse": "Row House", "row house": "Row House",
+    "shop": "Shop", "office": "Office",
+    # furnishing
+    "furnished": "Furnished", "fully furnished": "Furnished", "full furnished": "Furnished",
+    "semi furnished": "Semi-Furnished", "semi-furnished": "Semi-Furnished", "semifurnished": "Semi-Furnished",
+    "unfurnished": "Unfurnished", "un furnished": "Unfurnished",
+    # tax
+    "including taxes": "Including taxes", "including tax": "Including taxes", "tax inclusive": "Including taxes", "inclusive": "Including taxes", "with tax": "Including taxes",
+    "excluding taxes": "Excluding taxes", "excluding tax": "Excluding taxes", "tax exclusive": "Excluding taxes", "exclusive": "Excluding taxes", "without tax": "Excluding taxes", "tax excludes": "Excluding taxes",
+    # timeline
+    "immediately": "Immediately", "asap": "Immediately", "ready to move": "Immediately",
+    "within 1 month": "Within 1 month", "1 month": "Within 1 month", "in 1 month": "Within 1 month", "take a month": "Within 1 month",
+    "1-3 months": "1-3 months", "within 3 months": "1-3 months",
+    "3+ months": "3+ months", "more than 3 months": "3+ months",
+    # facing
+    "east": "East", "west": "West", "north": "North", "south": "South",
+    "north east": "North-East", "northeast": "North-East", "north-east": "North-East",
+    "north west": "North-West", "northwest": "North-West", "north-west": "North-West",
+    "south east": "South-East", "southeast": "South-East", "south-east": "South-East",
+    "south west": "South-West", "southwest": "South-West", "south-west": "South-West",
+    # parking/power/water common
+    "none": "None", "no": "None", "no parking": "None",
+    "partial": "Partial", "full": "Full",
+    "available": "Available", "not available": "Not Available",
+    "municipal": "Municipal", "borewell": "Borewell", "both": "Both",
+    # listing intent
+    "sell": "Sell", "selling": "Sell", "sale": "Sell", "relocate": "Sell", "relocating": "Sell",
+    "rent": "Rent", "lease": "Lease",
+}
+
+
+def _fuzzy_enum_match(s: str, allowed: list[str]) -> str | None:
+    """Bounded fuzzy match for enums: high threshold, unambiguous winner only."""
+    try:
+        from difflib import SequenceMatcher
+    except Exception:
+        return None
+    s_norm = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    if not s_norm or len(s_norm) < 3:
+        return None
+    scored: list[tuple[float, str]] = []
+    for a in allowed:
+        a_norm = re.sub(r"[^a-z0-9]+", " ", a.lower()).strip()
+        ratio = SequenceMatcher(None, s_norm, a_norm).ratio()
+        # also compare token overlap boost
+        st = set(s_norm.split()); at = set(a_norm.split())
+        if st and at:
+            overlap = len(st & at) / max(len(st), len(at))
+            ratio = max(ratio, overlap)
+        scored.append((ratio, a))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    if not scored:
+        return None
+    best_score, best = scored[0]
+    second = scored[1][0] if len(scored) > 1 else 0.0
+    # high threshold and clear winner
+    if best_score >= 0.84 and (best_score - second) >= 0.08:
+        return best
+    return None
+
+
 def normalize_enum(allowed: list[str]) -> Callable[[Any], Any]:
     allowed_lower = {a.lower(): a for a in allowed}
+    allowed_norm = {re.sub(r"[^a-z0-9]+", " ", a.lower()).strip(): a for a in allowed}
 
     def _norm(v: Any) -> Any:
         v = _clean_str(v)
         if v is None:
             return None
-        s = str(v).strip().lower()
+        s_raw = str(v).strip()
+        s = s_raw.lower()
+        s_norm = re.sub(r"[^a-z0-9]+", " ", s).strip()
         if s in allowed_lower:
             return allowed_lower[s]
-        # loose contains match
+        if s_norm in allowed_norm:
+            return allowed_norm[s_norm]
+        # synonym mapping
+        syn = ENUM_SYNONYMS.get(s) or ENUM_SYNONYMS.get(s_norm)
+        if syn in allowed:
+            return syn
+        # loose contains match (conservative)
         for k, orig in allowed_lower.items():
-            if s == k or s in k or k in s:
+            if s == k:
                 return orig
+        for k, orig in allowed_lower.items():
+            if len(s_norm) >= 4 and (s_norm == re.sub(r"[^a-z0-9]+", " ", k).strip()):
+                return orig
+        # bounded fuzzy fallback
+        fuzzy = _fuzzy_enum_match(s_raw, allowed)
+        if fuzzy:
+            return fuzzy
         return v  # keep raw; validator can flag
 
     return _norm
@@ -204,17 +295,30 @@ def normalize_list_enum(allowed: list[str]) -> Callable[[Any], Any]:
     def _norm(v: Any) -> Any:
         if v is None:
             return None
+        # special marker: "all" means all amenities/values
+        def _is_all_marker(x: Any) -> bool:
+            s = re.sub(r"\s+", " ", str(x or "").strip().lower())
+            return s in {"all", "all amenities", "all of these", "yes to all amenities", "yes to all", "everything", "all available", "all facilities"}
+
         if isinstance(v, str):
+            if _is_all_marker(v):
+                return ["all"]
             parts = re.split(r",|;|\band\b|\|", v)
             items = [single(p) for p in parts if str(p).strip()]
         elif isinstance(v, list):
+            if len(v) == 1 and _is_all_marker(v[0]):
+                return ["all"]
             items = [single(x) for x in v]
         else:
+            if _is_all_marker(v):
+                return ["all"]
             items = [single(v)]
-        # dedupe, keep allowed only
+        # dedupe, keep allowed only (preserve "all" marker if somehow present)
         out = []
         seen = set()
         for item in items:
+            if item == "all":
+                return ["all"]
             if item in allowed and item not in seen:
                 seen.add(item)
                 out.append(item)
@@ -384,7 +488,10 @@ def validate_field(spec: FieldSpec, value: Any) -> Optional[str]:
     if spec.field_type == "multienum" and spec.enum_values:
         if not isinstance(value, list):
             return f"{spec.label} must be a list"
-        bad = [v for v in value if v not in spec.enum_values]
+        # allow "all" marker
+        if value == ["all"]:
+            return None
+        bad = [v for v in value if v not in spec.enum_values and v != "all"]
         if bad:
             return f"{spec.label} has invalid values: {', '.join(map(str,bad))}"
     if spec.field_type in {"int", "float", "price"}:

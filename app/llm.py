@@ -24,38 +24,71 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
 
     # Use previous question to interpret terse replies
     parts = [p.strip() for p in re.split(r"[,\n]+", t) if p.strip()]
-    _bad_place = {"hi","hello","hey","hii","hiii","yes","no","ok","okay","thanks","thank you","namaste","good morning","good afternoon","good evening","yo","sure","yup","yep","haan","ha","ji","han","nahi","nah","nope"}
+    _bad_place = {"hi","hello","hey","hii","hiii","yes","no","ok","okay","thanks","thank you","thank you so much","namaste","good morning","good afternoon","good evening","yo","sure","yup","yep","haan","ha","ji","han","nahi","nah","nope","awesome","great","cool","perfect","done","sure thing","will do","i will do that","got it","alright","right"}
+
+    def _clean_place(val: str) -> str:
+        v = re.sub(r"\s+", " ", (val or "").strip())
+        v = re.sub(r"^(yes|yeah|yep|yup|ok|okay|sure|no|nope|nah)[\s,.:;-]+", "", v, flags=re.I).strip()
+        v = re.sub(r"\b(is there any fees.*|what are the fees.*|fees.*listing.*)\b", "", v, flags=re.I).strip(" ,.-")
+        return v
+
+    def _is_valid_place(field: str, val: str) -> bool:
+        v = _clean_place(val)
+        vl = v.lower().strip()
+        if not v or vl in _bad_place:
+            return False
+        if "?" in v:
+            return False
+        if field in {"city", "locality", "society"}:
+            if len(v) < 2 or len(v) > 60 or len(v.split()) > 8:
+                return False
+            if re.search(r"\d", v):
+                return False
+        return True
+
     if prev_low and parts:
+        cleaned_parts = [_clean_place(p) for p in parts]
         if "locality" in prev_low and "society" in prev_low:
-            if len(parts) >= 2:
-                out.setdefault("locality", parts[0].title())
-                out.setdefault("society", parts[1].title())
-            elif len(parts) == 1 and len(parts[0].split()) <= 6:
-                p0 = parts[0].strip().lower()
-                if p0 not in _bad_place:
+            if len(cleaned_parts) >= 2 and _is_valid_place("locality", cleaned_parts[0]) and _is_valid_place("society", cleaned_parts[1]):
+                out.setdefault("locality", cleaned_parts[0].title())
+                out.setdefault("society", cleaned_parts[1].title())
+            elif len(cleaned_parts) == 1:
+                p0s = cleaned_parts[0]
+                if _is_valid_place("locality", p0s) and not re.search(r"\b(bhk|floor|pincode|\d{6}|room\s*number|bathroom|balcon|sq\.?\s*ft|carpet|buildup|number)\b", p0s.lower()):
                     if "society" in prev_low and "locality" not in prev_low:
-                        out.setdefault("society", parts[0].title())
+                        out.setdefault("society", p0s.title())
                     else:
-                        out.setdefault("locality", parts[0].title())
-        if "society" in prev_low and ("project" in prev_low or "society" in prev_low) and len(parts) >= 1:
-            for p in parts:
+                        out.setdefault("locality", p0s.title())
+        if "society" in prev_low and ("project" in prev_low or "society" in prev_low) and len(cleaned_parts) >= 1:
+            for p in cleaned_parts:
                 pl = p.lower().strip()
                 if pl in {"apartment/flat","apartment","flat","villa","bungalow","row house","shop","office"}:
                     continue
                 if re.fullmatch(r"[A-Za-z]{0,3}[-/]?\d[\w\-\/]*", p.strip()):
                     continue
-                if len(p.split()) <= 8 and pl not in _bad_place:
+                if _is_valid_place("society", p):
                     out.setdefault("society", p.strip().title())
                     break
         if "unit" in prev_low and ("flat" in prev_low or "office" in prev_low or "number" in prev_low):
             for p in parts:
-                if re.search(r"\b\d+[A-Za-z\-\/]*\b", p) or re.search(r"\bwing\b", p, re.I):
-                    out.setdefault("unit_number", p.strip())
-                    break
-        if "city" in prev_low and len(parts) == 1 and len(parts[0].split()) <= 3:
-            c = parts[0].strip().lower()
-            if c not in _bad_place and not re.search(r"\d", c):
-                out.setdefault("city", parts[0].title())
+                m_unit = re.search(r"\b([A-Za-z]?\s*wing\s*[A-Za-z0-9\-\/]*\s*\d+[A-Za-z0-9\-\/]*|\d+[A-Za-z\-\/]{0,10})\b", p, re.I)
+                if m_unit:
+                    cand_u = m_unit.group(1).strip()
+                    if len(cand_u) <= 20:
+                        ctx = p[max(0, m_unit.start()-15): m_unit.end()+25].lower()
+                        if re.search(r"\b(sq\.?\s*ft|sqft|carpet|built|super|price|cr|crore|lakh|lac|floor|flr|acre|guntha|sq\.?\s*m)\b", ctx) or re.search(r"\d*\.?\d*\s*bhk\b|\bbhk\b|\d+\.?\d*bhk", ctx):
+                            continue
+                        mnum = re.fullmatch(r"(\d+)", cand_u)
+                        if mnum:
+                            after = p[m_unit.end():m_unit.end()+6].lower()
+                            if re.match(r"^\.\d+\s*bhk", after):
+                                continue
+                        out.setdefault("unit_number", cand_u)
+                        break
+        if "city" in prev_low and len(cleaned_parts) == 1:
+            c = cleaned_parts[0]
+            if _is_valid_place("city", c):
+                out.setdefault("city", c.title())
 
     # Generic previous-question handling for common yes/no/enum fields
     if prev_low:
@@ -120,18 +153,38 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
         v = float(m.group(1))
         out["bhk"] = int(v) if v.is_integer() else v
 
+    # heuristic: city/locality between property type and bhk/society/pincode
+    if "city" not in out or "locality" not in out:
+        mloc = re.search(r"\b(?:Apartment/Flat|Apartment|Flat|Villa|Bungalow|Farm House|Row House|Shop|Office)\s+(.+?)\s+(?:\d+(?:\.\d+)?\s*bhk|\b\d{6}\b)", t, re.I)
+        if mloc:
+            chunk = mloc.group(1)
+            # cut at stop tokens
+            chunk = re.split(r"\b(?:\d+\.?\d*\s*bhk|pincode|\d{6}\b|floor\b|room\b|unit\b|flat\s*no|near\b|opp\b|behind\b)\b", chunk, maxsplit=1, flags=re.I)[0]
+            # remove society-like tail
+            chunk = re.split(r"\b(?:[A-Za-z0-9&'.-]+(?:\s+[A-Za-z0-9&'.-]+){0,4}\s+(?:society|residency|apartments?|complex|towers?|heights|enclave|greens|county|villas?))\b", chunk, maxsplit=1, flags=re.I)[0]
+            chunk = re.sub(r"\b(?:near|at|in|opp|behind)\b.*$", "", chunk, flags=re.I)
+            words = [w for w in re.split(r"\s+", chunk.strip(" ,.-")) if w and not re.search(r"\d", w)]
+            # drop common junk
+            drop = {"flat","apartment","bhk","property","type","for","sale","sell","my","a","an","the"}
+            words = [w for w in words if w.lower() not in drop]
+            if len(words) >= 2:
+                out.setdefault("city", " ".join(words[:-1]).title())
+                out.setdefault("locality", words[-1].title())
+            elif len(words) == 1:
+                out.setdefault("city", words[0].title())
+
     # pincode
     m = re.search(r"\b(\d{6})\b", t)
     if m:
         out["pincode"] = m.group(1)
         # heuristic: city often appears just before pincode
         before_pin = t[:m.start()].strip(" ,.-")
-        # locality after "near"
+        # landmark after "near" - don't overwrite locality/city heuristics
         mnear = re.search(r"\bnear\s+([A-Za-z ]{2,40}?)(?:,|\s+\d{6}|\s+[A-Za-z]+\s+\d{6}|$)", t, re.I)
-        if mnear and "locality" not in out:
+        if mnear:
             loc = mnear.group(1).strip(" ,.-")
             if 2 <= len(loc.split()) <= 5 and loc.lower() not in {"hi","hello","hey","yes","no","ok"}:
-                out["locality"] = loc.title()
+                out.setdefault("landmark", loc.title())
         # city: last 1-3 words before pincode
         tail_words = [w for w in re.split(r"\s+", before_pin) if w]
         if tail_words and "city" not in out:
@@ -141,60 +194,98 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
         _bad = {"hi","hello","hey","hii","hiii","yes","no","ok","okay","thanks","thank you","namaste","good morning","good evening"}
         # society: explicit "<name> society/residency/..." pattern
         if "society" not in out:
-            msoc = re.search(r"\b([A-Za-z][A-Za-z0-9 &'.-]{2,50}?\s+(?:society|residency|apartments?|complex|towers?|heights|enclave|greens|county|villas?))\b", t, re.I)
-            if msoc:
-                soc = re.sub(r"\s+", " ", msoc.group(1)).strip(" ,.-")
-                soc = re.sub(r"^(?:.*?\b(?:in|at|near)\s+)?(?=[A-Z])", "", soc) if False else soc
-                # trim leading location/type words if accidentally captured
-                soc2 = re.sub(r"^(?:(?:flat|apartment|villa|bungalow|row house|shop|office|property|type|bhk|\d+(?:\.\d+)?\s*bhk|near|at|in|west|east|north|south)\s+)+", "", soc, flags=re.I).strip()
-                if 2 <= len(soc2.split()) <= 8:
-                    out["society"] = soc2.title()
-        # society: text before wing/unit/near/pincode, minus obvious tokens
+            for msoc in re.finditer(r"\b([A-Za-z0-9&'.-][A-Za-z0-9&'.,\- ]{0,80}?)\s+(Society|Residency|Apartments?|Apartment|Complex|Towers?|Tower|Heights|Enclave|Greens|County|Villas?|Villa)\b", t, re.I):
+                name_part = msoc.group(1).strip()
+                kw = msoc.group(2)
+                words = re.findall(r"[A-Za-z0-9&'.-]+", name_part)
+                badw = {"flat","apartment","apt","villa","bungalow","row","house","shop","office","property","type","west","east","north","south","central","near","at","in","opp","behind","chikloli","ambernath","thane","mumbai","pune","navi","kalyan","ulhasnagar"}
+                cleaned = []
+                for w in reversed(words):
+                    wl = w.lower()
+                    if wl in badw:
+                        continue
+                    if re.search(r"\d", wl) or wl in {"bhk","pincode","floor","room","unit","flat","no","number","1st","2nd","3rd","4th"}:
+                        continue
+                    cleaned.append(w)
+                    if len(cleaned) >= 5:
+                        break
+                cleaned = list(reversed(cleaned))
+                if len(cleaned) >= 1:
+                    soc2 = (" ".join(cleaned) + " " + kw).strip()
+                    soc2 = re.sub(r"\s+", " ", soc2)
+                    if 2 <= len(soc2.split()) <= 10:
+                        out["society"] = soc2.title()
+                        break
+        # society: text before wing/unit/near/pincode, minus obvious tokens (fallback)
         if "society" not in out:
-            head = re.split(r"\b(?:near|wing|flat\s*no|unit\s*no|apt\s*no|apartment\s*no|room\s*no)\b", before_pin, maxsplit=1, flags=re.I)[0]
+            head = re.split(r"\b(?:near|opp|behind|wing|flat\s*no|unit\s*no|apt\s*no|apartment\s*no|room\s*no)\b", before_pin, maxsplit=1, flags=re.I)[0]
             head = re.sub(r"\b\d{1,4}\b", " ", head)
             head = re.sub(r"\s+", " ", head).strip(" ,.-")
+            # stop at bhk/floor tokens
+            head = re.split(r"\b(?:\d+\.?\d*\s*bhk|bhk|floor\b)\b", head, maxsplit=1, flags=re.I)[0].strip(" ,.-")
             if head:
                 head2 = re.sub(r"^(apartment|flat|villa|bungalow|row house|shop|office)\s+", "", head, flags=re.I).strip()
                 if 2 <= len(head2.split()) <= 8 and head2.lower() not in _bad:
                     out.setdefault("society", head2.title())
 
     # unit / flat / office number
+    _bad_unit_words = {"flat","apartment","apt","room","unit","office","shop","house","villa","bungalow","property","number","no","type"}
+    def _set_unit(val):
+        val = (val or "").strip(" ,.-")
+        if not val or len(val) > 20: return False
+        if val.lower() in _bad_unit_words: return False
+        if not re.search(r"\d", val) and "wing" not in val.lower(): return False
+        out["unit_number"] = val
+        return True
+
     m = re.search(r"\b(?:unit|office|shop)\s*(?:no\.?|number|#|:|-)?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{0,20})", t, re.I)
-    if not m:
+    if m and not _set_unit(m.group(1)):
+        m = None
+    if not out.get("unit_number"):
         m = re.search(r"\b(?:flat|apt|apartment|room)\s*(?:no\.?|number|#|:|-)?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{0,20})", t, re.I)
-    if not m:
+        if m and not _set_unit(m.group(1)):
+            m = None
+    if not out.get("unit_number"):
         m = re.search(r"\b([A-Za-z]?\s*wing\s*[A-Za-z0-9\-\/]*\s*\d+[A-Za-z0-9\-\/]*)", t, re.I)
-    if not m:
+        if m and not _set_unit(m.group(1)):
+            m = None
+    if not out.get("unit_number"):
         m = re.search(r"\b(\d{1,5})\s*(?:room|flat|apt|apartment)\s*(?:no\.?|number)?\b", t, re.I)
-    if not m:
+        if m and not _set_unit(m.group(1)):
+            m = None
+    if not out.get("unit_number"):
         m = re.search(r"\b(?:room|flat|apt|apartment)\s*(?:no\.?|number)\s*[:=-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/]*)", t, re.I)
-    if not m:
+        if m and not _set_unit(m.group(1)):
+            m = None
+    if not out.get("unit_number"):
         m2u = re.search(r"\b(\d{6})\s+([A-Za-z]{0,3}[-/]?\d[\w\-\/]{0,20})\b", t)
         if m2u:
             cand_u = m2u.group(2).strip()
             after = t[m2u.end():m2u.end()+20].lower()
             if not re.fullmatch(r"\d{1,2}(?:st|nd|rd|th)?", cand_u.lower()) and "floor" not in after and "flr" not in after:
-                out["unit_number"] = cand_u
-    if m and "unit_number" not in out:
-        val_u = m.group(1).strip() if m.lastindex == 1 else m.group(m.lastindex).strip()
-        after_m = t[m.end():m.end()+20].lower()
-        if not (re.fullmatch(r"\d{1,2}(?:st|nd|rd|th)?", val_u.lower()) and ("floor" in after_m or "flr" in after_m)):
-            out["unit_number"] = val_u
+                _set_unit(cand_u)
 
     # areas
     m = re.search(r"carpet\s*(?:area)?\s*[:=-]?\s*(\d+(?:\.\d+)?)", low)
+    if not m:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)?\s*(?:carpet|carpit|carpt)\b", low)
     if m:
         out["carpet_area"] = float(m.group(1))
     m = re.search(r"(?:built(?:\s*|-)?up|buildup|super\s*built(?:\s*|-)?up)\s*(?:area)?\s*[:=-]?\s*(\d+(?:\.\d+)?)", low)
+    if not m:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:sq\.?\s*ft|sqft|sft)?\s*(?:built(?:\s*|-)?up|buildup|super\s*built(?:\s*|-)?up)\b", low)
     if m:
         out["built_up_area"] = float(m.group(1))
 
     # bathrooms / balconies
     m = re.search(r"\b(\d+)\s*(?:bath(?:room)?s?|washroom?s?|toilet?s?)\b", low)
+    if not m:
+        m = re.search(r"\b(?:bath(?:room)?s?|washroom?s?|toilet?s?)\s*[:=-]?\s*(\d+)\b", low)
     if m:
         out["bathrooms"] = int(m.group(1))
     m = re.search(r"\b(\d+)\s*(?:balcon(?:y|ies)|balcony)\b", low)
+    if not m:
+        m = re.search(r"\b(?:balcon(?:y|ies)|balcony)\s*[:=-]?\s*(\d+)\b", low)
     if m:
         out["balconies"] = int(m.group(1))
 
@@ -211,12 +302,18 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
         if not m2:
             m2 = re.search(r"\b(\d{1,3})\s*(?:floors?|foors?|flrs?)?\s*(?:in\s*)?total\b", low)
         if not m2 and "total floor" in prev_low:
-            m2 = re.search(r"\b(\d{1,3})\b", low)
+            for m2c in re.finditer(r"\b(\d{1,3})\b", low):
+                ctx = low[max(0, m2c.start()-15): m2c.end()+25]
+                if re.search(r"\b(sq\.?\s*ft|sqft|carpet|built|super|price|cr|crore|lakh|lac|bhk|acre|guntha|sq\.?\s*m|floor|flr)\b", ctx) or re.search(r"\d+\.?\d*bhk", ctx):
+                    continue
+                if 0 < int(m2c.group(1)) < 200:
+                    m2 = m2c
+                    break
         if m2:
             out["total_floors"] = int(m2.group(1))
 
     # price
-    m = re.search(r"(?:price|rs|₹|inr)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs|k)?", low)
+    m = re.search(r"(?:price|expected|expecting|asking|rs|₹|inr)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs|k)?", low)
     if not m:
         m = re.search(r"\b(\d+(?:\.\d+)?)\s*(cr|crore|crores|lakh|lakhs|lac|lacs)\b", low)
     if m:
@@ -298,11 +395,13 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
     m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", t)
     if m:
         out["availability_date"] = m.group(1)
-    elif re.search(r"\b(today|from today|available today|immediately|ready to move)\b", low):
+    elif re.search(r"\b(\d+\s*(?:day|days|week|weeks|month|months|year|years)\s*from\s*(today|now))\b", low):
+        pass  # handled by timeline/availability block below
+    elif re.search(r"\b(today|available today|immediately|ready to move)\b", low) and not re.search(r"\b(\d+\s*(?:day|days|week|weeks|month|months|year|years)\s*from\s*(today|now)|take\s*a\s*months?|within\s*1\s*months?|in\s*1\s*months?|next\s*month)\b", low):
         out.setdefault("availability_date", __import__("datetime").date.today().isoformat())
 
     # intent/timeline/negotiable
-    if any(k in low for k in ["sell","selling","sale"]):
+    if any(k in low for k in ["sell","selling","sale","relocat","moving out","shifting"]):
         out.setdefault("listing_intent", "Sell")
     if any(k in low for k in ["rent","lease"]):
         out["listing_intent"] = "Rent" if "rent" in low else "Lease"
@@ -354,12 +453,16 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
 
     # general society/project extraction if still missing
     if "society" not in out:
-        msoc = re.search(r"\b([A-Za-z][A-Za-z0-9 &'.-]{2,50}?\s+(?:society|residency|apartments?|complex|towers?|heights|enclave|greens|county|villas?))\b", t, re.I)
-        if msoc:
-            soc = re.sub(r"\s+", " ", msoc.group(1)).strip(" ,.-")
-            soc2 = re.sub(r"^(?:(?:flat|apartment|villa|bungalow|row house|shop|office|property|type|bhk|\d+(?:\.\d+)?\s*bhk|in|at|near)\s+)+", "", soc, flags=re.I).strip()
-            if 2 <= len(soc2.split()) <= 8:
+        for mkw in re.finditer(r"\b([A-Za-z0-9&'.-]+(?:\s+[A-Za-z0-9&'.-]+){0,6})\s+(society|residency|apartments?|apartment|complex|towers?|tower|heights|enclave|greens|county|villas?|villa)\b", t, re.I):
+            name = re.sub(r"\s+", " ", mkw.group(1)).strip(" ,.-")
+            # stop trimming at structural tokens
+            name = re.split(r"\b(?:\d+\.?\d*\s*bhk|bhk|pincode|\d{6}\b|floor\b|room\s*(?:no\.?|number)?|unit\s*(?:no\.?|number)?|flat\s*(?:no\.?|number)?|near\b|opp\b|behind\b)\b", name, maxsplit=1, flags=re.I)[0].strip(" ,.-")
+            name = re.sub(r"^(?:(?:flat|apartment|villa|bungalow|row house|shop|office|property|type|west|east|north|south|central)\s+)+", "", name, flags=re.I).strip()
+            soc2 = (name + " " + mkw.group(2)).strip()
+            soc2 = re.sub(r"\s+", " ", soc2)
+            if 2 <= len(soc2.split()) <= 10 and soc2.lower() not in {"flat apartment","apartment","flat","room","apartment flat"}:
                 out["society"] = soc2.title()
+                break
 
     # workstations (commercial)
     m = re.search(r"\bworkstations?\s*[:=-]?\s*(\d+)", low)
@@ -367,34 +470,41 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
         out["workstations"] = int(m.group(1))
 
     # power backup
-    if "power backup" in low:
-        if "not available" in low or "no power backup" in low:
-            out["power_backup"] = "Not Available"
-        elif "available" in low:
-            out["power_backup"] = "Available"
-        elif "full" in low:
-            out["power_backup"] = "Full"
-        elif "partial" in low:
-            out["power_backup"] = "Partial"
-        elif "none" in low:
-            out["power_backup"] = "None"
+    if re.search(r"\bpower\s*back\s*up\b|\bpowe\s*backup\b|\bpowerbackup\b", low):
+        pt_pb = out.get("property_type") or property_type
+        residential = pt_pb not in {"Shop","Office"}
+        if any(k in low for k in ["not available", "no power backup", "no backup"]):
+            out["power_backup"] = "None" if residential else "Not Available"
+        elif any(k in low for k in ["partial", "partial backup"]):
+            out["power_backup"] = "Partial" if residential else "Available"
+        elif any(k in low for k in ["full", "full backup"]):
+            out["power_backup"] = "Full" if residential else "Available"
+        elif any(k in low for k in ["yes", "available", "haan", "ha"]):
+            out["power_backup"] = "Full" if residential else "Available"
+        elif "none" in low or re.search(r"\bno\b", low):
+            out["power_backup"] = "None" if residential else "Not Available"
 
     # tax inclusion
     if any(k in low for k in ["including tax", "tax included", "tax inclusive", "inclusive of tax", "including taxes", "with tax"]):
         out["tax_inclusive"] = "Including taxes"
         out["tax_inclusion"] = "Including taxes"
-    elif any(k in low for k in ["excluding tax", "tax excluded", "tax exclusive", "exclusive of tax", "excluding taxes", "without tax", "tax extra", "gst extra"]):
+    elif any(k in low for k in ["excluding tax", "tax excluded", "tax excludes", "tax exclusive", "exclusive of tax", "excluding taxes", "without tax", "tax extra", "gst extra"]):
         out["tax_inclusive"] = "Excluding taxes"
         out["tax_inclusion"] = "Excluding taxes"
 
     # timeline / availability
-    if re.search(r"\b(1\s*month\s*from\s*(today|now)|within\s*1\s*month|within\s*a\s*month|in\s*1\s*month|next\s*month)\b", low):
+    if re.search(r"\b(1\s*months?\s*from\s*(today|now)|within\s*1\s*months?|within\s*a\s*month|in\s*1\s*months?|next\s*month|close\s*(in\s*)?1\s*months?|take\s*a\s*months?|timeline\s*(to\s*close\s*)?(in\s*)?1\s*months?)\b", low):
         out.setdefault("timeline", "Within 1 month")
         try:
+            from dateutil.relativedelta import relativedelta as _rd
             import datetime as _dt
-            out.setdefault("availability_date", (_dt.date.today() + _dt.timedelta(days=30)).isoformat())
+            out.setdefault("availability_date", (_dt.date.today() + _rd(months=1)).isoformat())
         except Exception:
-            pass
+            try:
+                import datetime as _dt
+                out.setdefault("availability_date", (_dt.date.today() + _dt.timedelta(days=30)).isoformat())
+            except Exception:
+                pass
     elif re.search(r"\b(immediately|right away|asap|ready to move)\b", low):
         out.setdefault("timeline", "Immediately")
     elif re.search(r"\b(1-3\s*months?|within\s*3\s*months?|2\s*months?|3\s*months?|couple of months)\b", low):
@@ -402,22 +512,9 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
     elif re.search(r"\b(3\+\s*months?|after\s*3\s*months?|more than\s*3\s*months?|later)\b", low):
         out.setdefault("timeline", "3+ months")
 
-    # amenities: "all amenities available" / "everything available"
-    if re.search(r"\b(all amenities|all facilities|everything available|all available|every amenity|full amenities|amenities full|complete amenities)\b", low):
-        try:
-            from app.schema import RESIDENTIAL_AMENITIES, COMMERCIAL_AMENITIES, RESIDENTIAL_TYPES, COMMERCIAL_TYPES
-            pt = out.get("property_type") or property_type
-            if pt in COMMERCIAL_TYPES:
-                out["amenities"] = list(COMMERCIAL_AMENITIES)
-            else:
-                out["amenities"] = list(RESIDENTIAL_AMENITIES)
-            # common utilities implied by "all amenities"
-            out.setdefault("power_backup", "Full" if pt in RESIDENTIAL_TYPES else "Available")
-            out.setdefault("parking", "1")
-            out.setdefault("water_supply", "Both")
-            out.setdefault("gas_pipeline", True)
-        except Exception:
-            pass
+    # amenities: "all amenities available" / "all of these" / "yes to all amenities"
+    if re.search(r"\b(all\s+(?:the\s+)?amenities|all\s+of\s+these|yes\s+to\s+all\s+amenities|all facilities|everything available|all available|every amenity|full amenities|amenities full|complete amenities)\b", low):
+        out["amenities"] = ["all"]
 
     # included furnishings
     furn_items_enum = ["Beds","Wardrobes","Sofa","Dining Table","AC","Fridge","Washing Machine","TV","Modular Kitchen","Geyser"]
@@ -436,7 +533,7 @@ def _deterministic_extract(text: str, property_type: Optional[str], previous_que
             out["included_furnishings"] = list(furn_items_enum)
 
     # sanity filter: drop obviously bad extracted values
-    bad_phrases = {"already mentioned","mentioned above","everything is mentioned","check this","as above","same as above","see above","above","total","na","n/a","none","nil"}
+    bad_phrases = {"already mentioned","mentioned above","everything is mentioned","check this","as above","same as above","see above","above","total","na","n/a","none","nil","thank you","thank you so much","i will do that","awesome","sure thing","will do"}
     for k in ["city","locality","society","unit_number"]:
         v = out.get(k)
         if isinstance(v, str):
@@ -538,6 +635,20 @@ def _frustration_reply(text: str, previous_question: str) -> str:
     return ""
 
 
+CRITICAL_LOCK_FIELDS = {"is_owner", "property_type", "parking", "power_backup", "water_supply", "gas_pipeline"}
+
+
+def _merge_with_locked_deterministic(deterministic: dict[str, Any], llm_slots: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic regex/keyword extraction has priority for critical fields."""
+    merged = dict(llm_slots or {})
+    for k, v in (deterministic or {}).items():
+        if k in CRITICAL_LOCK_FIELDS:
+            merged[k] = v  # lock with complete fidelity
+        elif k not in merged or merged.get(k) in (None, "", [], {}):
+            merged[k] = v
+    return merged
+
+
 async def extract_slots(
     db: AsyncSession,
     *,
@@ -546,34 +657,45 @@ async def extract_slots(
     draft_data: dict[str, Any],
     property_type: Optional[str],
     previous_question: str = "",
+    channel: str = "whatsapp",
     db_session_factory=None,
 ) -> dict[str, Any]:
     settings = get_settings()
     rag_context = build_grounding_context(text, top_k=3)
+    # Mandatory deterministic pre-processing layer before any LLM evaluation.
+    deterministic_slots = _deterministic_extract(text, property_type, previous_question)
+    locked = {k: v for k, v in deterministic_slots.items() if k in CRITICAL_LOCK_FIELDS}
+
     request = {
         "text": text,
         "draft_data": draft_data,
         "property_type": property_type,
+        "channel": channel,
         "schema": build_llm_schema(property_type),
         "rag_context": rag_context,
         "previous_question": previous_question,
-        "language_instruction": "Detect seller language (English/Hindi/Hinglish/Marathi/Tamil/Telugu/etc.) and reply in same language. Always store canonical English/numeric values in extracted_slots. Never hallucinate fees, policies, or property attributes; use rag_context only. If the user gives a short/terse reply (common on SMS), map it to the fields asked in previous_question.",
+        "deterministic_locked_fields": locked,
+        "language_instruction": "Detect seller language (English/Hindi/Hinglish/Marathi/Tamil/Telugu/etc.) and reply in same language. Always store canonical English/numeric values in extracted_slots. Never hallucinate fees, policies, or property attributes; use rag_context only. Do NOT override deterministic_locked_fields. If the user gives a short/terse reply (common on SMS/email/chat), map it to the fields asked in previous_question.",
         "created_at": utcnow().isoformat(),
     }
 
     provider = settings.llm_provider
     frustration = _frustration_reply(text, previous_question)
+
+    def _final(slots: dict[str, Any], assistant_reply: str = "", **extra: Any) -> dict[str, Any]:
+        # deterministic critical fields always win
+        merged = _merge_with_locked_deterministic(deterministic_slots, slots)
+        return {"provider": provider, "extracted_slots": merged, "assistant_reply": assistant_reply or frustration, "deterministic_slots": deterministic_slots, "locked_fields": locked, **extra}
+
     if provider == "deterministic_fallback":
-        slots = _deterministic_extract(text, property_type, previous_question)
-        return {"provider": provider, "extracted_slots": slots, "assistant_reply": frustration, "fallback_used": False}
+        return _final(deterministic_slots, frustration, fallback_used=False)
 
     if provider == "env_api":
         try:
             resp = await call_env_llm(request)
-            return {"provider": provider, "extracted_slots": resp.get("extracted_slots", {}), "assistant_reply": resp.get("assistant_reply", ""), "fallback_used": False}
+            return _final(resp.get("extracted_slots", {}), resp.get("assistant_reply", ""), fallback_used=False)
         except Exception as e:  # noqa: BLE001
-            slots = _deterministic_extract(text, property_type, previous_question)
-            return {"provider": provider, "extracted_slots": slots, "assistant_reply": frustration, "fallback_used": True, "error": str(e)}
+            return _final(deterministic_slots, frustration, fallback_used=True, error=str(e))
 
     # agent_bridge
     job = await create_agent_bridge_job(db, draft_id, request)
@@ -590,17 +712,16 @@ async def extract_slots(
                 job2.response = response
                 await session2.commit()
         reply = (response.get("assistant_reply", "") or "").strip() or frustration
-        return {"provider": "agent_bridge", "extracted_slots": response.get("extracted_slots", {}), "assistant_reply": reply, "fallback_used": False, "job_id": job.id}
+        return _final(response.get("extracted_slots", {}), reply, fallback_used=False, job_id=job.id)
 
     # timeout/fallback
-    slots = _deterministic_extract(text, property_type, previous_question)
     if db_session_factory is not None:
         async with db_session_factory() as session2:  # type: ignore
             res = await session2.execute(select(LLMJob).where(LLMJob.id == job.id))
             job2 = res.scalar_one_or_none()
             if job2:
                 job2.status = "fallback"
-                job2.response = {"extracted_slots": slots, "assistant_reply": frustration, "fallback": True}
+                job2.response = {"extracted_slots": deterministic_slots, "assistant_reply": frustration, "fallback": True}
                 job2.error = "agent_bridge_timeout"
                 await session2.commit()
-    return {"provider": "agent_bridge", "extracted_slots": slots, "assistant_reply": frustration, "fallback_used": True, "job_id": job.id}
+    return _final(deterministic_slots, frustration, fallback_used=True, job_id=job.id)

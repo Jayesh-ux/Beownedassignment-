@@ -13,6 +13,8 @@ class SMSAdapter(ChannelAdapter):
 
     async def send(self, response: OutgoingResponse) -> dict[str, Any]:
         settings = get_settings()
+        if settings.app_env == "test":
+            return {"ok": True, "mock": True, "channel": self.channel_name, "to": response.to, "text": response.text}
         if not settings.is_test_number_allowed(response.to):
             return {"ok": False, "skipped": True, "reason": "test_number_not_allowed"}
         if not settings.textbee_api_key or not settings.textbee_device_id:

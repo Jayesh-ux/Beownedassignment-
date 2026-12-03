@@ -17,8 +17,32 @@ class EmailAdapter(ChannelAdapter):
         to = (response.to or "").strip()
         if not to:
             return {"ok": False, "error": "missing_to"}
-        # Outbound email disabled to avoid spamming; keep as mock/skip.
-        return {"ok": True, "mock": True, "skipped": True, "reason": "email_outbound_disabled", "channel": self.channel_name, "to": to, "subject": str((response.metadata or {}).get("subject") or "Beowned Draft Summary & 5-min Completion Link")}
+        # Controlled test: only allow this address.
+        allowed_test_email = "hsinghjatin@gmail.com"
+        if to.lower() != allowed_test_email:
+            return {"ok": True, "mock": True, "skipped": True, "reason": "email_test_allowlist", "channel": self.channel_name, "to": to}
+        if settings.app_env == "test":
+            return {"ok": True, "mock": True, "channel": self.channel_name, "to": to, "text": response.text}
+        if not (settings.smtp_host and settings.email_address and settings.email_app_password):
+            return {"ok": True, "mock": True, "skipped": True, "reason": "smtp_not_configured", "channel": self.channel_name, "to": to}
+        subject = str((response.metadata or {}).get("subject") or "Beowned Property Listing Assistance")
+
+        def _send():
+            msg = EmailMessage()
+            msg["From"] = settings.email_address
+            msg["To"] = to
+            msg["Subject"] = subject
+            msg.set_content(response.text or "")
+            with smtplib.SMTP(settings.smtp_host, int(settings.smtp_port), timeout=20) as s:
+                s.starttls()
+                s.login(settings.email_address, settings.email_app_password)
+                s.send_message(msg)
+
+        try:
+            await asyncio.to_thread(_send)
+            return {"ok": True, "channel": self.channel_name, "to": to}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "channel": self.channel_name, "to": to, "error": str(e)}
 
     async def receive(self, payload: dict[str, Any]) -> IncomingEvent:
         sender = str(payload.get("from") or payload.get("sender") or "unknown")

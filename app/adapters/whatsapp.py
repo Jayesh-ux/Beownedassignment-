@@ -13,6 +13,9 @@ class WhatsAppAdapter(ChannelAdapter):
 
     async def _resolve_session(self, client: httpx.AsyncClient, base: str, headers: dict[str, str]) -> str | None:
         # WA-AKG v1.7.x: GET /api/sessions with X-API-Key
+        settings = get_settings()
+        preferred_id = (getattr(settings, "waakg_session_id", "") or "").strip()
+        preferred_name = (getattr(settings, "waakg_session_name", "") or "").strip().lower()
         for path in ["/api/sessions", "/api/v1/sessions"]:
             try:
                 r = await client.get(f"{base}{path}", headers=headers)
@@ -22,12 +25,23 @@ class WhatsAppAdapter(ChannelAdapter):
                 sessions = data.get("data") if isinstance(data, dict) else data
                 if not isinstance(sessions, list):
                     continue
-                # prefer Test1, else connected, else first
                 chosen = None
-                for s in sessions:
-                    if str(s.get("name", "")).lower() == "test1":
-                        chosen = s
-                        break
+                if preferred_id:
+                    for s in sessions:
+                        sid = str(s.get("sessionId") or s.get("id") or "")
+                        if sid == preferred_id:
+                            chosen = s
+                            break
+                if not chosen and preferred_name:
+                    for s in sessions:
+                        if str(s.get("name", "")).lower() == preferred_name:
+                            chosen = s
+                            break
+                if not chosen:
+                    for s in sessions:
+                        if str(s.get("name", "")).lower() == "test1":
+                            chosen = s
+                            break
                 if not chosen:
                     for s in sessions:
                         if str(s.get("status", "")).upper() in {"CONNECTED", "OPEN", "ACTIVE"}:
@@ -53,6 +67,8 @@ class WhatsAppAdapter(ChannelAdapter):
 
     async def send(self, response: OutgoingResponse) -> dict[str, Any]:
         settings = get_settings()
+        if settings.app_env == "test":
+            return {"ok": True, "mock": True, "channel": self.channel_name, "to": response.to, "text": response.text}
         if not settings.is_test_number_allowed(response.to):
             return {"ok": False, "skipped": True, "reason": "test_number_not_allowed"}
         if not settings.waakg_base_url:

@@ -13,7 +13,7 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.app_secret, salt="beowned-upload-token")
 
 
-def create_upload_token(prop_id: str, ttl_minutes: Optional[int] = None) -> str:
+def create_upload_token(prop_id: str, ttl_minutes: Optional[int] = None, seller_id: str | None = None, channel: str | None = None) -> str:
     settings = get_settings()
     ttl = settings.upload_token_ttl_minutes if ttl_minutes is None else ttl_minutes
     payload = {
@@ -21,11 +21,13 @@ def create_upload_token(prop_id: str, ttl_minutes: Optional[int] = None) -> str:
         "purpose": "upload",
         "iat": datetime.now(timezone.utc).isoformat(),
         "ttl_minutes": ttl,
+        "seller_id": seller_id,
+        "channel": channel,
     }
     return _serializer().dumps(payload)
 
 
-def verify_upload_token(token: str, prop_id: Optional[str] = None) -> dict[str, Any]:
+def verify_upload_token(token: str, prop_id: Optional[str] = None, seller_id: str | None = None) -> dict[str, Any]:
     settings = get_settings()
     global_max_age = settings.upload_token_ttl_minutes * 60
     try:
@@ -55,11 +57,14 @@ def verify_upload_token(token: str, prop_id: Optional[str] = None) -> dict[str, 
         raise ValueError("upload_token_missing_prop_id")
     if prop_id and token_prop != prop_id:
         raise ValueError("upload_token_prop_mismatch")
+    token_seller = payload.get("seller_id")
+    if seller_id and token_seller and token_seller != seller_id:
+        raise ValueError("upload_token_seller_mismatch")
     return payload
 
 
-def build_magic_upload_url(prop_id: str, base_url: Optional[str] = None) -> str:
+def build_magic_upload_url(prop_id: str, base_url: Optional[str] = None, seller_id: str | None = None, channel: str | None = None) -> str:
     settings = get_settings()
-    token = create_upload_token(prop_id)
+    token = create_upload_token(prop_id, seller_id=seller_id, channel=channel)
     base = (base_url or settings.base_url).rstrip("/")
     return f"{base}/upload/{token}"

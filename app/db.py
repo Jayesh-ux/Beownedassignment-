@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, select
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, event, select
 from sqlalchemy.ext.asyncio import AsyncAttrs, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -28,6 +28,7 @@ class ListingDraft(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("draft"))
     prop_id: Mapped[Optional[str]] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    owner_user_id: Mapped[str] = mapped_column(String(128), index=True, default="")
     seller_id: Mapped[str] = mapped_column(String(128), index=True)  # phone/email/session id
     channel: Mapped[str] = mapped_column(String(32), default="web")
     property_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -50,6 +51,7 @@ class ListingDraft(Base):
 
     duplicate_status: Mapped[str] = mapped_column(String(32), default="clear")  # clear|review|confirmed|merged|ignored
     human_review_status: Mapped[str] = mapped_column(String(32), default="pending")  # pending|approved|rejected|needs_info
+    visibility: Mapped[str] = mapped_column(String(16), default="PRIVATE")  # PRIVATE|PUBLIC
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -152,14 +154,64 @@ class LLMJob(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class OnboardingEvent(Base):
+    __tablename__ = "onboarding_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("evt"))
+    user_id: Mapped[str] = mapped_column(String(128), index=True, default="")
+    prop_id: Mapped[Optional[str]] = mapped_column(String(32), index=True, nullable=True)
+    draft_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    channel: Mapped[str] = mapped_column(String(32), default="system")
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+import asyncio
+from contextlib import asynccontextmanager
+
 _settings = get_settings()
-engine = create_async_engine(_settings.database_url, echo=False, future=True)
+engine = create_async_engine(
+    _settings.database_url,
+    echo=False,
+    future=True,
+    connect_args={"timeout": 30, "check_same_thread": False},
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+write_lock = asyncio.Lock()
+
+
+@asynccontextmanager
+async def db_write_lock():
+    async with write_lock:
+        yield
 
 
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # SQLite concurrency tuning
+        try:
+            await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
+        try:
+            await conn.exec_driver_sql("PRAGMA busy_timeout=5000")
+        except Exception:
+            pass
+        # lightweight SQLite migrations for existing DBs
+        try:
+            await conn.exec_driver_sql("ALTER TABLE listing_drafts ADD COLUMN owner_user_id VARCHAR(128) DEFAULT ''")
+        except Exception:
+            pass
+        try:
+            await conn.exec_driver_sql("ALTER TABLE listing_drafts ADD COLUMN visibility VARCHAR(16) DEFAULT 'PRIVATE'")
+        except Exception:
+            pass
+        try:
+            await conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_listing_drafts_owner_user_id ON listing_drafts(owner_user_id)")
+        except Exception:
+            pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

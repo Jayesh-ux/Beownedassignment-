@@ -15,6 +15,7 @@ NODE_BIN="${NODE_BIN:-/root/.nvm/versions/node/v24.22.2/bin/node}"
 CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-$(command -v cloudflared || echo /usr/local/bin/cloudflared)}"
 CLOUDFLARED_LOG="$LOG_DIR/cloudflared.log"
 WATCHER_LOG="$LOG_DIR/watcher.log"
+AGENT_BRIDGE_LOG="$LOG_DIR/agent_bridge.log"
 
 info() { printf '\033[1;34m[INFO]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[OK]\033[0m %s\n' "$*"; }
@@ -222,21 +223,44 @@ start_watcher() {
   ok "Watcher started (log: $WATCHER_LOG)"
 }
 
+start_agent_bridge_worker() {
+  if pgrep -af "scripts/watch_agent_jobs.py" >/dev/null 2>&1; then
+    ok "Agent bridge worker already running"
+    return 0
+  fi
+  if [ ! -f "$ROOT_DIR/scripts/watch_agent_jobs.py" ]; then
+    warn "Agent bridge worker script not found; skipping"
+    return 0
+  fi
+  info "Starting OpenCode agent bridge worker..."
+  cd "$ROOT_DIR"
+  # shellcheck disable=SC1091
+  . .venv/bin/activate
+  if [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -f "$ROOT_DIR/.run/opencode_session_id" ]; then
+    export OPENCODE_SESSION_ID="$(cat "$ROOT_DIR/.run/opencode_session_id")"
+  fi
+  nohup env OPENCODE_SESSION_ID="${OPENCODE_SESSION_ID:-}" .venv/bin/python scripts/watch_agent_jobs.py > "$AGENT_BRIDGE_LOG" 2>&1 &
+  echo $! > "$PID_DIR/agent_bridge.pid"
+  ok "Agent bridge worker started (log: $AGENT_BRIDGE_LOG, session: ${OPENCODE_SESSION_ID:-default})"
+}
+
 status() {
   echo "== Service status =="
-  local bcode wcode mcode url wstatus
+  local bcode wcode mcode url wstatus abstatus
   bcode="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${BEOWNED_PORT}/api/health" || true)"
   wcode="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WAAKG_PORT}/" || true)"
   if mysqladmin ping --socket=/run/mysqld/mysqld.sock -uroot --silent >/dev/null 2>&1; then mcode="up"; else mcode="down"; fi
   if pgrep -af "scripts/watch_test_start.py" >/dev/null 2>&1; then wstatus="running"; else wstatus="down"; fi
+  if pgrep -af "scripts/watch_agent_jobs.py" >/dev/null 2>&1; then abstatus="running"; else abstatus="down"; fi
   url="$(tunnel_url)"
-  echo "MariaDB:    $mcode"
-  echo "WA-AKG:     ${wcode} http://127.0.0.1:${WAAKG_PORT}/"
-  echo "Beowned:    ${bcode} http://127.0.0.1:${BEOWNED_PORT}/"
-  echo "Watcher:    $wstatus ($WATCHER_LOG)"
-  echo "Tunnel:     ${url:-not running}"
-  if [ -n "$url" ]; then echo "Bolna hook: ${url}/webhooks/bolna"; fi
-  echo "Logs:       $LOG_DIR"
+  echo "MariaDB:      $mcode"
+  echo "WA-AKG:       ${wcode} http://127.0.0.1:${WAAKG_PORT}/"
+  echo "Beowned:      ${bcode} http://127.0.0.1:${BEOWNED_PORT}/"
+  echo "Watcher:      $wstatus ($WATCHER_LOG)"
+  echo "AgentBridge:  $abstatus ($AGENT_BRIDGE_LOG)"
+  echo "Tunnel:       ${url:-not running}"
+  if [ -n "$url" ]; then echo "Bolna hook:   ${url}/webhooks/bolna"; fi
+  echo "Logs:         $LOG_DIR"
 }
 
 case "${1:-start}" in
@@ -246,6 +270,7 @@ case "${1:-start}" in
     setup_beowned
     start_beowned
     start_watcher
+    start_agent_bridge_worker
     start_cloudflared
     echo
     status
@@ -254,6 +279,7 @@ case "${1:-start}" in
     echo "Beowned: http://127.0.0.1:${BEOWNED_PORT}/"
     echo "WA-AKG:  http://127.0.0.1:${WAAKG_PORT}/"
     echo "Watcher: $WATCHER_LOG"
+    echo "AgentBridge: $AGENT_BRIDGE_LOG"
     url="$(tunnel_url)"; [ -n "$url" ] && echo "Bolna webhook: ${url}/webhooks/bolna"
     echo "Logs:    $LOG_DIR"
     ;;

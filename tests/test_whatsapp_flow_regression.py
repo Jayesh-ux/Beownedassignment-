@@ -1,6 +1,44 @@
+import os
 import pytest
 from httpx import AsyncClient, ASGITransport
-from app.main import app
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine, AsyncSession
+
+os.environ.setdefault("LLM_PROVIDER", "deterministic_fallback")
+
+import app.db as dbmod  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+async def setup_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("LLM_PROVIDER", "deterministic_fallback")
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("DEMO_SELF_CHAT", "0")
+    try:
+        from app.config import get_settings
+        get_settings.cache_clear()
+    except Exception:
+        pass
+    try:
+        import app.main as mainmod
+        mainmod._SENDER_LOCKS.clear()
+    except Exception:
+        pass
+    db_path = tmp_path / "test_wa.db"
+    await dbmod.engine.dispose()
+    dbmod.engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", echo=False, future=True)
+    dbmod.SessionLocal = async_sessionmaker(dbmod.engine, expire_on_commit=False, class_=AsyncSession)
+    async with dbmod.engine.begin() as conn:
+        await conn.run_sync(dbmod.Base.metadata.create_all)
+    yield
+    await dbmod.engine.dispose()
+    try:
+        from app.config import get_settings
+        get_settings.cache_clear()
+    except Exception:
+        pass
+
 
 @pytest.mark.asyncio
 async def test_whatsapp_multiturn_no_repeat_and_saves():
@@ -21,7 +59,7 @@ async def test_whatsapp_multiturn_no_repeat_and_saves():
         assert draft.get("water_supply") in {"Municipal","Borewell","Both"}
         assert draft.get("gas_pipeline") is True
         am = draft.get("amenities") or []
-        assert "Lift" in am and "Security" in am
+        assert am == ["all"] or ("Lift" in am and "Security" in am)
         assert draft.get("tax_inclusive") == "Excluding taxes"
         assert draft.get("included_furnishings")
         missing = [m.get("name") for m in (j4.get("draft_summary") or {}).get("missing_items", [])]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import datetime, timezone
 
@@ -87,7 +88,10 @@ async def _imap_poll_loop() -> None:
     settings = get_settings()
     if not (settings.imap_host and settings.email_address and settings.email_app_password):
         return
-    import imaplib, email, asyncio
+    import imaplib
+    import email as pyemail
+    import email.utils as email_utils
+    allowed_test_email = "hsinghjatin@gmail.com"
     seen: set[str] = set()
     while True:
         try:
@@ -99,36 +103,49 @@ async def _imap_poll_loop() -> None:
                 typ, data = M.search(None, "UNSEEN")
                 for num in (data[0].split() if data and data[0] else [])[-10:]:
                     typ, msg_data = M.fetch(num, "(RFC822)")
-                    if typ != "OK" or not msg_data: 
+                    if typ != "OK" or not msg_data:
                         continue
                     raw = msg_data[0][1]
-                    em = email.message_from_bytes(raw)
+                    em = pyemail.message_from_bytes(raw)
                     msg_id = str(em.get("Message-ID") or num.decode())
                     if msg_id in seen:
                         continue
                     seen.add(msg_id)
-                    frm = str(email.utils.parseaddr(em.get("From",""))[1] or em.get("From",""))
-                    subj = str(em.get("Subject",""))
+                    frm = str(email_utils.parseaddr(em.get("From", ""))[1] or em.get("From", ""))
+                    subj = str(em.get("Subject", ""))
                     body = ""
                     if em.is_multipart():
                         for part in em.walk():
-                            if part.get_content_type()=="text/plain":
-                                body = part.get_payload(decode=True).decode(errors="ignore"); break
+                            if part.get_content_type() == "text/plain":
+                                body = (part.get_payload(decode=True) or b"").decode(errors="ignore")
+                                break
                     else:
-                        body = em.get_payload(decode=True).decode(errors="ignore")
-                    msgs.append({"from":frm,"subject":subj,"text":(body or subj)[:2000],"message_id":msg_id})
+                        body = (em.get_payload(decode=True) or b"").decode(errors="ignore")
+                    msgs.append({"from": frm, "subject": subj, "text": (body or subj)[:2000], "message_id": msg_id})
                 M.logout()
                 return msgs
             msgs = await asyncio.to_thread(_poll)
             for m in msgs:
                 try:
+                    frm = str(m.get("from") or "").strip().lower()
+                    if frm != allowed_test_email:
+                        continue
                     async with dbmod.SessionLocal() as db:
                         event = await EmailAdapter().receive(m)
-                        await process_event(db, event)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                        event.metadata = {**(event.metadata or {}), "skip_auto_followup": True}
+                        result = await process_event(db, event)
+                        reply = str(result.get("reply") or "").strip()
+                        if reply:
+                            await EmailAdapter().send(OutgoingResponse(
+                                text=reply,
+                                channel="email",
+                                to=allowed_test_email,
+                                metadata={"subject": f"Re: {m.get('subject') or 'Beowned Property Listing'}"},
+                            ))
+                except Exception as e:
+                    print(f"[imap] msg error: {e}")
+        except Exception as e:
+            print(f"[imap] poll error: {e}")
         await asyncio.sleep(max(15, int(get_settings().email_poll_seconds or 60)))
 
 
@@ -359,11 +376,10 @@ async def _get_or_create_draft(db: AsyncSession, sender_id: str, channel: str, d
         )
         candidates = res.scalars().all()
         for c in candidates:
-            if c.status not in {"declined"}:
+            if c.status not in {"declined", "abandoned"}:
                 draft = c
                 break
-        if draft is None and candidates:
-            draft = candidates[0]
+        # do not reuse abandoned/declined drafts; start fresh instead
     created = False
     if not draft:
         data = {
@@ -451,7 +467,10 @@ async def _run_duplicate_detection(db: AsyncSession, draft: ListingDraft) -> lis
 
 
 def _detect_handoff_channel(text: str) -> str | None:
-    low = (text or "").lower()
+    raw = (text or "")
+    # ignore quoted reply lines to avoid false positives from email threads
+    raw = "\n".join([ln for ln in raw.splitlines() if not ln.strip().startswith(">")])
+    low = raw.lower()
     if any(k in low for k in ["whatsapp", "wa-akg", "wa akg", "whats app"]):
         return "whatsapp"
     if any(k in low for k in ["sms", "textbee", "text message"]):
@@ -496,7 +515,31 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
   async with dbmod.db_write_lock():
       identity = _resolve_seller_identity(event)
       canonical_seller = identity["seller_id"]
+      # snapshot before any mutation (Req 3: greeting must not change any field)
+      _pre = await db.execute(select(ListingDraft).where(ListingDraft.seller_id == canonical_seller, ListingDraft.channel == event.channel).order_by(ListingDraft.updated_at.desc()).limit(1))
+      _pre_draft = _pre.scalars().first()
+      _pre_snapshot = None
+      if _pre_draft:
+          _pre_snapshot = {
+              "data": json.loads(json.dumps(_pre_draft.data or {})),
+              "property_type": _pre_draft.property_type,
+              "stage": _pre_draft.stage,
+              "sub_state": _pre_draft.sub_state,
+              "status": _pre_draft.status,
+              "completion_pct": _pre_draft.completion_pct,
+          }
       draft, draft_created = await _get_or_create_draft(db, event.sender_id, event.channel, prop_id=event.prop_id, identity=identity)
+      if draft_created or _pre_snapshot is None:
+          _draft_snapshot = {
+              "data": json.loads(json.dumps(draft.data or {})),
+              "property_type": draft.property_type,
+              "stage": draft.stage,
+              "sub_state": draft.sub_state,
+              "status": draft.status,
+              "completion_pct": draft.completion_pct,
+          }
+      else:
+          _draft_snapshot = _pre_snapshot
       # Mint PROP-ID on turn 1 so magic link is always available immediately
       if not draft.prop_id:
           import random as _random
@@ -529,19 +572,23 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
       no_new_info = False
       assistant_reply_locked = False
       locked_reply = ""
+      _llm_reply = ""
+      _llm_fallback = True
 
       # Explicit link request (only when user asks)
       link_req = (event.text or "").strip().lower()
-      wants_link = any(k in link_req for k in ["send link", "share link", "draft link", "give me the link", "send me the link", "link please", "share the draft"])
+      wants_link = any(k in link_req for k in ["send link", "share link", "draft link", "give me the link", "send me the link", "give the link", "give link", "give me", "link please", "share the draft", "link do", "link bhejo", "send me link", "send the link"])
       if wants_link and draft.prop_id:
           summary_now_req = build_completion_summary(draft_dict)
           chat_missing_req = summary_now_req.get("chat_missing") or []
           link_now = (_resume_links(draft.prop_id, seller_id=draft.seller_id, channel=draft.channel) or {}).get("draft_url")
-          if not chat_missing_req and link_now:
-              assistant_reply = "Here’s your Beowned draft link. You can manually edit/update photos, documents, and remaining details there to go live.\n\nDraft link: " + link_now
+          if chat_missing_req:
+              nxt = (chat_missing_req[0].get("label") or chat_missing_req[0].get("name") or "a detail").strip()
+              assistant_reply = f"I’ll share your draft link once we’ve got the key details in place. For now, could you share your {nxt.lower()}?"
+          elif link_now:
+              assistant_reply = "Here’s your Beowned draft link. You can review/edit everything there and complete the remaining steps (photos, 5 required legal docs, and any final details) before going live.\n\nDraft link: " + link_now
           else:
-              miss_txt = ", ".join([m.get("label", m.get("name", "")) for m in chat_missing_req[:8]]) or "a few required details"
-              assistant_reply = f"I can share your draft link once the required chat details are complete. Still needed: {miss_txt}."
+              assistant_reply = "I’m getting your draft link ready - just one more detail and I’ll send it over."
           assistant_reply_locked = True
           locked_reply = assistant_reply
 
@@ -554,12 +601,23 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
           draft.data = data
           draft_dict["data"] = data
           await log_event(db, draft_id=draft.id, event_type="preferred_handoff_channel_set", channel=event.channel, detail={"preferred_handoff_channel": requested_channel})
-          if draft.prop_id:
+          _s = build_completion_summary(_draft_to_dict(draft))
+          chat_missing_req = _s.get("chat_missing") or []
+          consent_ok = bool(getattr(draft, "fee_consent", False)) and bool(getattr(draft, "tc_consent", False))
+          if chat_missing_req or not consent_ok:
+              if chat_missing_req:
+                  nxt = (chat_missing_req[0].get("label") or chat_missing_req[0].get("name") or "a detail").strip()
+                  assistant_reply = f"I can send your draft link via {requested_channel.title()} once we’ve collected the key details and you’ve confirmed the fees and Terms & Conditions. Right now, could you share your {nxt.lower()}?"
+              else:
+                  assistant_reply = f"I can send your draft link via {requested_channel.title()} once you explicitly confirm the Beowned fees and Terms & Conditions with a clear YES. Do you agree to proceed?"
+              handoff_result = {"ok": False, "skipped": True, "reason": "gated_missing_or_consent", "channel": requested_channel}
+          elif draft.prop_id:
               handoff_result = await _dispatch_handoff(db, draft, requested_channel, event.sender_id)
-              _s = build_completion_summary(_draft_to_dict(draft))
-              assistant_reply = f"Got it — I’ll send your Draft Summary, Completion Score ({_s.get('chat_pct', _s.get('completion_pct', 0))}%), missing items, and secure 5-minute upload/resume link via {requested_channel.title()}. You can continue here anytime."
-              assistant_reply_locked = True
-              locked_reply = assistant_reply
+              assistant_reply = f"Got it — I’ll send your draft summary and secure upload/resume link via {requested_channel.title()}. You can continue here anytime."
+          else:
+              assistant_reply = f"I can send it via {requested_channel.title()} as soon as your draft is ready."
+          assistant_reply_locked = True
+          locked_reply = assistant_reply
 
       # Draft meta query - bypass LLM
       if not assistant_reply_locked:
@@ -573,6 +631,7 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
               assistant_reply_locked = True
               locked_reply = assistant_reply
 
+      pure_greeting = False
       if draft_dict.get("sub_state") == "AWAITING_INTEREST" or draft_dict.get("status") == "awaiting_interest":
           draft_dict = handle_interest_message(draft_dict, event.text, event.channel)
           await log_event(db, draft_id=draft.id, event_type="interest_response", channel=event.channel, detail=draft_dict.get("interest_event", {}))
@@ -611,16 +670,66 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
               prev_q = (prev.text or "") if prev else ""
           except Exception:
               prev_q = ""
-          # Deterministic pre-parse for owner yes/no
-          pre_slots = {}
           tnorm = (event.text or "").strip().lower()
           prev_low = (prev_q or "").lower()
-          if "are you the owner" in prev_low or (draft_dict.get("data") or {}).get("_last_asked_field") == "is_owner":
-              if tnorm in {"yes","y","yeah","yep","yup","haan","ha","ji","han","sure","of course"} or tnorm.startswith("yes"):
-                  pre_slots["is_owner"] = True
-              elif tnorm in {"no","n","nope","nah","nahi","not me"} or tnorm.startswith("no"):
-                  pre_slots["is_owner"] = False
-          extraction = await extract_slots(db, draft_id=draft.id, text=event.text, draft_data=draft_dict["data"], property_type=draft_dict.get("property_type"), previous_question=prev_q, db_session_factory=dbmod.SessionLocal)
+          # Req 3: pure greetings never change any field and never reset draft
+          pure_greeting = tnorm in {"hi","hello","hey","hii","hiii","namaste","good morning","good afternoon","good evening","yo"} or bool(re.fullmatch(r"(hi+|hello+|hey+)[!. ,]*", tnorm))
+          if pure_greeting:
+              extraction = {"extracted_slots": {}, "assistant_reply": "", "provider": "greeting_guard", "fallback_used": False}
+              pre_slots = {}
+              llm_slots = {}
+              slots = {}
+              msg.extracted_slots = {}
+              no_new_info = True
+          else:
+              pre_slots = {}
+              data_now = dict(draft_dict.get("data") or {})
+              last_asked = str(data_now.get("_last_asked_field") or "")
+              # frustration / loop-breaker signals
+              frustration_kw = any(k in tnorm for k in ["wtf", "same question", "again and again", "you already asked", "stop asking", "asked this", "why again"])
+              ask_counts = dict(data_now.get("_ask_counts") or {})
+              if last_asked:
+                  ask_counts[last_asked] = int(ask_counts.get(last_asked, 0)) + 1
+              data_now["_ask_counts"] = ask_counts
+              data_now["_frustration_detected"] = bool(frustration_kw)
+              draft_dict["data"] = data_now
+
+              # Context-aware short replies bound to last asked field
+              yn_yes = tnorm in {"yes","y","yeah","yep","yup","haan","ha","ji","han","sure","of course","ok","okay"}
+              yn_no = tnorm in {"no","n","nope","nah","nahi","not me","none"}
+              if "are you the owner" in prev_low or last_asked == "is_owner":
+                  if yn_yes or tnorm.startswith("yes"):
+                      pre_slots["is_owner"] = True
+                  elif yn_no or tnorm.startswith("no"):
+                      pre_slots["is_owner"] = False
+              if last_asked == "negotiable":
+                  if yn_yes or tnorm in {"negotiable"}:
+                      pre_slots["negotiable"] = True
+                  elif yn_no or any(k in tnorm for k in ["non negotiable","non-negotiable","fixed","not negotiable"]):
+                      pre_slots["negotiable"] = False
+              if last_asked == "power_backup":
+                  pb = tnorm.replace("powe","power").strip()
+                  if pb in {"yes","y","full","available","full backup","haan","ha"}:
+                      pre_slots["power_backup"] = "Available" if (draft_dict.get("property_type") in {"Shop","Office"}) else "Full"
+                  elif pb in {"partial","inverter","partial backup"}:
+                      pre_slots["power_backup"] = "Partial"
+                  elif pb in {"no","n","none","not available","no backup"}:
+                      pre_slots["power_backup"] = "Not Available" if (draft_dict.get("property_type") in {"Shop","Office"}) else "None"
+              if last_asked == "gas_pipeline":
+                  if yn_yes: pre_slots["gas_pipeline"] = True
+                  elif yn_no: pre_slots["gas_pipeline"] = False
+              if last_asked == "parking":
+                  if yn_no or "no parking" in tnorm: pre_slots["parking"] = "None"
+                  elif yn_yes: pre_slots["parking"] = "1"
+                  elif tnorm in {"1","2","3","3+"}: pre_slots["parking"] = "3+" if tnorm in {"3","3+"} else tnorm
+              if last_asked == "included_furnishings":
+                  if any(k in tnorm for k in ["fully furnished","full furnished","all furnished","standard full furnishing","everything"]):
+                      pre_slots["included_furnishings"] = ["Beds","Wardrobes","Sofa","Dining Table","AC","Fridge","Washing Machine","TV","Modular Kitchen","Geyser"]
+              if last_asked == "property_type":
+                  pt_map = {"flat":"Apartment/Flat","apartment":"Apartment/Flat","apartment/flat":"Apartment/Flat","villa":"Villa/Bungalow","bungalow":"Villa/Bungalow","row house":"Row House","shop":"Shop","office":"Office"}
+                  if tnorm in pt_map: pre_slots["property_type"] = pt_map[tnorm]
+
+              extraction = await extract_slots(db, draft_id=draft.id, text=event.text, draft_data=draft_dict["data"], property_type=draft_dict.get("property_type"), previous_question=prev_q, channel=event.channel, db_session_factory=dbmod.SessionLocal)
           llm_slots = dict(extraction.get("extracted_slots") or {})
           # never accept voice fee consent from transcript
           if event.channel in {"bolna", "voice"}:
@@ -639,7 +748,7 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
                   ev_map = extraction.get("evidence") or extraction.get("slot_evidence") or {}
                   conf_map = extraction.get("confidence") or extraction.get("slot_confidence") or {}
                   v_llm = validate_slots(slots=llm_slots, message=event.text, property_type=draft_dict.get("property_type"), evidence=ev_map, confidence=conf_map, source="llm")
-                  v_pre = validate_slots(slots=pre_slots, message=event.text, property_type=draft_dict.get("property_type"), source="system")
+                  v_pre = validate_slots(slots=pre_slots, message=event.text, property_type=draft_dict.get("property_type"), evidence={k: event.text for k in pre_slots}, source="system")
                   accepted = {**v_llm.accepted, **v_pre.accepted}
                   rejected = {**v_llm.rejected, **v_pre.rejected}
                   needs_confirm = {**v_llm.needs_confirm, **v_pre.needs_confirm}
@@ -658,6 +767,7 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
                       applied = {}
                   dd["applied_updates"] = applied
                   dd["rejected_updates"] = {k: d.reason for k, d in rejected.items()}
+                  dd["needs_confirm_updates"] = {k: {"value": d.value, "reason": d.reason} for k, d in needs_confirm.items()}
                   draft_dict = dd
 
                   await log_event(db, draft_id=draft.id, event_type="slots_extracted", channel=event.channel, detail={"slots": slots, "accepted": list(accepted.keys()), "rejected": list(rejected.keys()), "applied": applied, "provider": extraction.get("provider"), "fallback_used": extraction.get("fallback_used", False)})
@@ -669,9 +779,21 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
               # no slots extracted from message; if it's just a repeat/greeting on existing draft
               if (event.text or "").strip():
                   no_new_info = True
-          assistant_reply = extraction.get("assistant_reply") or ""
-          # keep conversational replies even when no new slots were extracted;
-          # fall back to resume nudge below only if assistant_reply is empty.
+          # Capture LLM reply for agent_bridge; deterministic builder is fallback/safety net.
+          _llm_reply = (extraction.get("assistant_reply") or "").strip() if isinstance(extraction, dict) else ""
+          _llm_fallback = bool(extraction.get("fallback_used")) if isinstance(extraction, dict) else True
+          assistant_reply = ""
+
+      if pure_greeting:
+          # Req 3: never change any field and never reset the draft
+          draft_dict["data"] = json.loads(json.dumps(_draft_snapshot["data"]))
+          draft_dict["property_type"] = _draft_snapshot["property_type"]
+          draft_dict["stage"] = _draft_snapshot["stage"]
+          draft_dict["sub_state"] = _draft_snapshot["sub_state"]
+          draft_dict["status"] = _draft_snapshot["status"]
+          draft_dict["completion_pct"] = _draft_snapshot["completion_pct"]
+          draft_dict["applied_updates"] = {}
+          draft_dict["rejected_updates"] = {}
 
       if draft_dict.get("status") == "declined":
           draft_dict = advance_draft(draft_dict)
@@ -726,80 +848,124 @@ async def process_event(db: AsyncSession, event: IncomingEvent) -> dict[str, Any
 
               is_greeting = ql in {"hi", "hello", "hey", "hii", "hiii", "namaste", "good morning", "good afternoon", "good evening", "yo"} or ql.startswith("hi ") or ql.startswith("hello ")
               if is_greeting and draft.status not in {"declined"}:
-                  missing_txt = _fmt_missing(missing) if missing else "none right now"
-                  assistant_reply = (
-                      "Hi! I’m here to help you list your property on Beowned.\n\n"
-                      "To get started quickly, please share:\n"
-                      "• Property type (Apartment/Flat, Villa/Bungalow, Row House, Shop, or Office)\n"
-                      "• City and locality/society\n"
-                      "• BHK/config and owner status (Yes/No)\n\n"
-                      f"Still needed: {missing_txt}"
-                  ).strip()
+                  nxt = missing[0] if missing else "property details"
+                  assistant_reply = f"Hey! I’m here to help you list your property on Beowned. What’s the {nxt.lower()}?"
                   # skip the rest of fallback construction below by setting a flag-like flow; handled by assistant_reply being set
 
-              if not assistant_reply:
-                  basic_answer = None
-                  if any(k in ql for k in ["what is beowned", "what's beowned", "about beowned", "who are you", "what do you do"]):
-                      basic_answer = "Beowned is an online real estate platform that helps you list your property with a verified, guided process. I can collect your property details here in chat and get your draft ready quickly."
-                  elif any(k in ql for k in ["fee", "charge", "cost", "commission", "how much"]):
-                      basic_answer = "Beowned’s listing process includes a Platform Fee (₹17,900) and a Legal & Documentation Fee (₹27,900). Final fee confirmation happens in writing through the draft, not on chat."
-                  elif any(k in ql for k in ["safe", "secure", "privacy", "data safe", "trust"]):
-                      basic_answer = "Your details are used only to create and manage your property listing draft. You can review everything before it goes live."
-                  elif any(k in ql for k in ["how to complete", "how do i complete", "complete onboarding", "quickly onboard", "how to list", "what details", "what do you need", "next steps", "how it works", "process", "help", "what is remaining", "what's remaining", "what is left", "what's left", "what is pending", "what's pending", "status", "what's missing", "what is missing"]):
-                      basic_answer = "To complete onboarding quickly, just share key details in chat: property type, city/locality/society, BHK/config, area, price, and owner status. I’ll update your draft as you go."
+              if not assistant_reply or pure_greeting:
+                  # Req 1,3,4,6: deterministic reply construction
+                  summary_now = build_completion_summary(_draft_to_dict(draft))
+                  chat_missing = summary_now.get("chat_missing") or []
+                  manual_remaining = summary_now.get("manual_remaining") or []
+                  cm_labels = [m.get("label", m.get("name", "")) for m in chat_missing]
+                  mr_labels = [m.get("label", m.get("name", "")) for m in manual_remaining]
+                  missing_txt = _fmt_missing(cm_labels) if cm_labels else (_fmt_missing(mr_labels) if mr_labels else "none right now")
 
-                  missing_txt = _fmt_missing(missing) if missing else "none right now"
-                  saved_keys = list((draft_dict.get("applied_updates") or {}).keys())
+                  applied = dict(draft_dict.get("applied_updates") or {})
+                  saved_keys = [k for k in applied.keys() if applied.get(k) is not None]
                   saved_txt = ""
                   if saved_keys:
                       label_map = {f.name: f.label for f in get_field_specs(draft_dict.get("property_type") or draft.property_type)}
-                      saved_labels = [label_map.get(k, k.replace('_', ' ').title()) for k in saved_keys[:6]]
-                      saved_txt = "Saved: " + ", ".join(saved_labels) + " ✅\n\n"
+                      saved_labels = [label_map.get(k, k.replace("_", " ").title()) for k in saved_keys]
+                      saved_txt = "Saved: " + ", ".join(saved_labels) + " ✅"
 
-                  if basic_answer and draft.status not in {"declined"}:
-                      assistant_reply = (
-                          basic_answer
-                          + ("\n\nDraft link: " + link_now if link_now else "")
-                          + "\n\nStill needed: " + missing_txt
-                          + ("\n\nPlease share the above details." if missing else "")
-                      ).strip()
-                  elif no_new_info and draft.prop_id and draft.status not in {"declined"}:
-                      assistant_reply = (
-                          f"Your Beowned draft ({draft.prop_id}, {summary_now.get('completion_pct', 0)}% complete) is in progress.\n"
-                          + (f"Draft link: {link_now}\n" if link_now else "")
-                          + ("Still needed: " + missing_txt if missing else "You can review or update your details.")
-                          + ("\n\nPlease share the above details." if missing else "")
-                      ).strip()
-                  elif draft.status == "pending_human_review":
-                      cm = summary_now.get("chat_missing") or []
-                      if not cm and link_now:
-                          assistant_reply = "All required chat details are complete. Your pre-filled Beowned draft is ready.\n\nDraft link: " + link_now
+                  progress_pct = int(round(float(summary_now.get("chat_pct", summary_now.get("completion_pct", 0)) or 0)))
+
+                  def _one_question() -> str:
+                      if cm_labels:
+                          return f"What is your {cm_labels[0]}?"
+                      return "You can review or update your details on the draft page."
+
+                  needs_confirm = dict(draft_dict.get("needs_confirm_updates") or {})
+                  clarify_q = ""
+                  if needs_confirm and not pure_greeting:
+                      fn = next(iter(needs_confirm.keys()))
+                      label_map = {f.name: f.label for f in get_field_specs(draft_dict.get("property_type") or draft.property_type)}
+                      f_label = label_map.get(fn, fn.replace("_", " ").title())
+                      clarify_q = f"Just to confirm — what is your {f_label}? Please reply with that value only."
+
+                  # Loop-breaker / frustration escape
+                  data_now = dict(draft_dict.get("data") or {})
+                  ask_counts = dict(data_now.get("_ask_counts") or {})
+                  last_asked = str(data_now.get("_last_asked_field") or "")
+                  repeat_n = int(ask_counts.get(last_asked, 0)) if last_asked else 0
+                  frustrated = bool(data_now.get("_frustration_detected"))
+                  if (repeat_n >= 3 or frustrated) and cm_labels and not pure_greeting:
+                      # skip stuck field for now, ask next one
+                      cm_labels2 = [x for x in cm_labels if x != cm_labels[0]] if len(cm_labels) > 1 else cm_labels
+                      if len(cm_labels2) != len(cm_labels):
+                          nxt = cm_labels2[0] if cm_labels2 else None
+                          assistant_reply = (
+                              ((saved_txt + " ") if saved_txt else "")
+                              + (f"No worries, we can skip that for now. What’s the {nxt.lower()}?" if nxt else "No worries, we can skip that for now. You can review the remaining details on your draft page.")
+                          ).strip()
+                          draft_dict.setdefault("data", {})["_skip_reply_override"] = assistant_reply
                       else:
-                          assistant_reply = "All required details are complete. Your pre-filled Beowned draft is ready." + (f"\n\nDraft link: {link_now}" if link_now else "") + ("\n\nI can share the draft link when you’re ready - would you like it here on WhatsApp, or should I keep it for later?" if not link_now else "")
+                          draft_dict.setdefault("data", {})["_skip_reply_override"] = (
+                              ((saved_txt + " ") if saved_txt else "")
+                              + f"I’m having trouble catching that. Could you share your {cm_labels[0].lower()}?"
+                          ).strip()
+
+                  if pure_greeting:
+                      assistant_reply = (
+                          f"Hey! I can pick up where we left off."
+                          + (f" {saved_txt}" if saved_txt else "")
+                          + f" {_one_question()}"
+                      ).strip()
                   elif draft.status == "duplicate_review":
                       assistant_reply = (
                           "Thanks. We found potential duplicate listings similar to your property. Our team will review it shortly."
-                          + (f"\nDraft link: {link_now}" if link_now else "")
-                          + (" Still needed: " + missing_txt + "." if missing else "")
-                      )
-                  else:
-                      cm = summary_now.get("chat_missing") or []
-                      mr = summary_now.get("manual_remaining") or []
-                      if cm:
-                          cm_txt = _fmt_missing([m.get("label", m.get("name","")) for m in cm[:8]])
-                          assistant_reply = (
-                              (saved_txt if saved_keys else "")
-                              + "Thanks for sharing — I’ve updated your Beowned draft.\n"
-                              + (f"Draft link: {link_now}\n" if link_now else "")
-                              + "Still needed: " + cm_txt + ".\n\nPlease share the above details."
-                          ).strip()
-                      elif link_now:
-                          extra = ""
-                          if mr:
-                              extra = "\n\nYou can upload remaining documents/details on the draft page to go live."
-                          assistant_reply = ((saved_txt if saved_keys else "") + "Your pre-filled Beowned draft is ready." + extra + "\n\nDraft link: " + link_now).strip()
+                          + (f"\nDraft link: {link_now}" if (link_now and not cm_labels) else "")
+                          + (f"\nStill needed: {missing_txt}." if (cm_labels or mr_labels) else "")
+                      ).strip()
+                  elif draft.status == "pending_human_review":
+                      if not cm_labels and link_now:
+                          assistant_reply = "All required chat details are complete. Your pre-filled Beowned draft is ready.\n\nDraft link: " + link_now
                       else:
-                          assistant_reply = ((saved_txt if saved_keys else "") + "Your pre-filled Beowned draft is ready." + (f"\n\nDraft link: {link_now}" if link_now else "") + ("\n\nI can share the draft link when you’re ready - would you like it here on WhatsApp, or should I keep it for later?" if not link_now else "")).strip()
+                          assistant_reply = (
+                              "All required details are complete. Your pre-filled Beowned draft is ready."
+                              + (f"\n\nDraft link: {link_now}" if link_now else "")
+                              + ("\n\nI can share the draft link when you’re ready - would you like it here on WhatsApp, or should I keep it for later?" if not link_now else "")
+                          ).strip()
+                  elif not cm_labels and mr_labels:
+                      assistant_reply = (
+                          (saved_txt + "\n\n") if saved_txt else ""
+                      ) + (
+                          "All required chat details are complete. I’ve filled your Beowned draft with the latest details you shared."
+                          + (f"\n\nDraft link: {link_now}" if link_now else "")
+                          + "\n\nPlease use this link to complete the remaining steps in the manual flow: add/update property details in the listing card, upload photos/video, and complete document verification."
+                          + "\nRemaining now: " + _fmt_missing(mr_labels) + "."
+                      ).strip()
+                  elif not cm_labels and not mr_labels and link_now:
+                      assistant_reply = ((saved_txt + "\n\n") if saved_txt else "") + "Your pre-filled Beowned draft is ready.\n\nDraft link: " + link_now
+                  else:
+                      nxt_q = clarify_q or _one_question()
+                      assistant_reply = (
+                          ((saved_txt + " ") if saved_txt else "") + nxt_q
+                      ).strip()
+                  _skip_override = (draft_dict.get("data") or {}).pop("_skip_reply_override", None)
+                  if _skip_override and not pure_greeting:
+                      assistant_reply = _skip_override
+
+      # Prefer agent_bridge LLM reply - no generic/checklist replies when LLM responded.
+      if (not assistant_reply_locked) and _llm_reply and not _llm_fallback:
+          if draft.status in {"collecting_details", "awaiting_interest", "awaiting_fee_consent"}:
+              assistant_reply = _llm_reply
+
+      draft_dict_out = _draft_to_dict(draft)
+      summary = build_completion_summary(draft_dict_out)
+      links = _resume_links(draft.prop_id, seller_id=draft.seller_id, channel=draft.channel)
+      # Mandatory: once all required chat details + fee/T&C consent are complete, share draft link.
+      try:
+          chat_missing_now = (summary.get("chat_missing") or [])
+          fee_ok = bool(draft.fee_consent) and bool(draft.tc_consent)
+          ddata = dict(draft.data or {})
+          fee_ok = fee_ok or (bool(ddata.get("fee_consent")) and bool(ddata.get("tc_consent")))
+          link_now_final = (links or {}).get("draft_url")
+          if (not chat_missing_now) and fee_ok and link_now_final and ("http" not in (assistant_reply or "")):
+              assistant_reply = (assistant_reply.rstrip() + "\n\nHere’s your Beowned draft link: " + link_now_final + "\nPlease complete the remaining steps there (photos, 5 required legal docs, and final review) before going live.").strip()
+      except Exception:
+          pass
 
       out_msg = ConversationMessage(draft_id=draft.id, channel=event.channel, direction="outbound", sender="assistant", text=assistant_reply, payload={"extraction": extraction})
       db.add(out_msg)
@@ -1009,6 +1175,26 @@ async def webhook_waakg(request: Request) -> dict[str, Any]:
     return {"ok": True, "queued": True, "message_id": msg_id, "sender": sender}
 
 
+async def _process_textbee_event_bg(event: IncomingEvent, idem: str) -> None:
+    adapter = SMSAdapter()
+    try:
+        sender = event.sender_id
+        lock = await _sender_lock(sender)
+        async with lock:
+            async with dbmod.SessionLocal() as db:
+                event.metadata = {**(event.metadata or {}), "skip_auto_followup": True}
+                result = await process_event(db, event)
+                reply = str(result.get("reply") or "").strip() or "Thanks! Please share your property details to continue."
+                draft = result.get("draft") or {}
+                try:
+                    await adapter.send(OutgoingResponse(text=reply, channel="sms", to=sender, metadata={"draft_id": draft.get("id"), "prop_id": draft.get("prop_id")}))
+                except Exception as send_err:  # noqa: BLE001
+                    await log_event(db, draft_id=draft.get("id"), event_type="sms_send_error", channel="sms", status="error", detail={"error": str(send_err), "sender": sender})
+                    await db.commit()
+    except Exception as e:  # noqa: BLE001
+        print(f"[textbee-bg] error: {e}")
+
+
 @app.post("/webhooks/textbee")
 async def webhook_textbee(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     raw = await request.body()
@@ -1034,14 +1220,14 @@ async def webhook_textbee(request: Request, db: AsyncSession = Depends(get_db)) 
     if idem:
         event.event_id = idem
         event.metadata = {**(event.metadata or {}), "idempotencyKey": idem}
-    return await process_event(db, event)
+    asyncio.create_task(_process_textbee_event_bg(event, idem))
+    return {"ok": True, "queued": True, "sender": event.sender_id}
 
 
 @app.post("/webhooks/email")
 async def webhook_email(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    payload = await request.json()
-    event = await EmailAdapter().receive(payload)
-    return await process_event(db, event)
+    # Block all email intake (no matter what)
+    return {"ok": True, "ignored": True, "reason": "email_blocked"}
 
 
 @app.post("/webhooks/bolna")

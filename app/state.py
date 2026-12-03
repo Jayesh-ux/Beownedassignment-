@@ -216,9 +216,19 @@ def apply_updates(draft: dict, updates: dict, source: str = "llm") -> dict:
             continue
         if _is_empty(normalized):
             continue
+        # safety: don't overwrite a good unit_number with a suspicious small count
+        if key == "unit_number" and data.get("unit_number"):
+            existing_u = str(data.get("unit_number")).strip()
+            new_u = str(normalized).strip()
+            if re.fullmatch(r"\d{1,2}", new_u) and not re.fullmatch(r"\d{1,2}", existing_u):
+                rejected[key] = "suspicious_unit_overwrite"
+                continue
         if spec.field_type == "multienum" and isinstance(normalized, list):
             existing = data.get(key) if isinstance(data.get(key), list) else []
-            merged = list(dict.fromkeys([*existing, *normalized]))
+            if normalized == ["all"] or existing == ["all"]:
+                merged = ["all"]
+            else:
+                merged = list(dict.fromkeys([*existing, *normalized]))
             if merged == existing:
                 continue
             data[key] = merged
